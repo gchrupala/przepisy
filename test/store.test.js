@@ -531,3 +531,31 @@ test('page recipes lose the stray English "of" unless the page is in English', (
   // A hand-corrected recipe is left as typed.
   assert.equal(S.parseRecipe({ ingredients: [{ items: ['1 kg of kapusta'] }] }).ingredients[0].items[0], '1 kg of kapusta');
 });
+
+test('an Instagram reel shared again with another tracking code is the same recipe', () => {
+  const saved = 'https://www.instagram.com/reel/C1hfEXdLg3S/?fqnt=MXY3OWpsMmM0bWo2Mg==';
+  // Saved before fqnt counted as tracking: the address is cleaned when the data is read.
+  const doc = S.parseDoc({ items: [{ id: 'a', url: saved, addedAt: 1, updatedAt: 1 }], tombstones: {} });
+  assert.equal(doc.items[0].url, 'https://www.instagram.com/reel/C1hfEXdLg3S/');
+  const again = S.addItem(doc, { url: 'https://www.instagram.com/reel/C1hfEXdLg3S/?fqnt=OTHER&igsh=xyz' }, min(5), rnd);
+  assert.equal(again.existed, true);
+  assert.equal(doc.items.length, 1);
+  // Other parameters of Instagram addresses stay.
+  assert.equal(S.cleanUrl('https://www.instagram.com/reel/C1hfEXdLg3S/?img_index=2&fqnt=x'), 'https://www.instagram.com/reel/C1hfEXdLg3S/?img_index=2');
+});
+
+test('a recipe read from an Instagram caption: ingredients only, by Mistral', () => {
+  const meta = {
+    fetchedAt: 1796459700000,
+    site: 'Instagram',
+    author: 'kucharka',
+    via: 'mistral',
+    title: 'Ciasto migdałowe z ricottą',
+    recipe: { ingredients: [{ name: '', items: ['115 g masła', '3/4 szklanki cukru', '4 jajka'] }] },
+  };
+  const [item] = S.parseDoc({ items: [{ id: 'a', url: 'https://www.instagram.com/reel/C1hfEXdLg3S/', meta }], tombstones: {} }).items;
+  assert.equal(S.titleOf(item), 'Ciasto migdałowe z ricottą');
+  assert.equal(S.recipeSource(item), 'mistral');
+  assert.deepEqual(S.recipeOf(item), { ingredients: meta.recipe.ingredients, steps: [] });
+  assert.equal(S.scaleLine('3/4 szklanki cukru', 2), '1½ szklanki cukru');
+});
