@@ -20,6 +20,7 @@ const PAGE_RECIPE = {
 test('tracking parameters go, real ones stay', () => {
   assert.equal(S.cleanUrl('https://example.com/a?utm_source=x&id=5&fbclid=abc#:~:text=foo'), 'https://example.com/a?id=5');
   assert.equal(S.cleanUrl('https://www.instagram.com/p/abc/?igsh=XYZ'), 'https://www.instagram.com/p/abc/');
+  assert.equal(S.cleanUrl('https://www.instagram.com/reel/C1hfEXdLg3S/?fqnt=MXY3OWpsMmM0bWo2Mg=='), 'https://www.instagram.com/reel/C1hfEXdLg3S/');
   assert.equal(S.cleanUrl('https://example.com/search?s=word'), 'https://example.com/search?s=word');
   assert.equal(S.cleanUrl('ftp://example.com/a'), null);
   assert.equal(S.cleanUrl('nie link'), null);
