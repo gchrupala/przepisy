@@ -729,6 +729,21 @@ export function filterItems(items, { query = '', status = 'all', tag = '', sort 
 const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
 const num = (x) => (Number.isFinite(x) ? x : null);
 
+// "1 kg of kapusta kiszona", "2 szt. of cebula": some sites build the
+// ingredients in their page data from an English template.
+const STRAY_OF = /^(\s*[\d½⅓⅔¼¾⅛⅜⅝⅞][\d\s.,/½⅓⅔¼¾⅛⅜⅝⅞–-]*(?:\p{L}+\.?\s+){0,2})of\s+(?=\S)/u;
+const POLISH_LETTERS = /[ąćęłńóśźż]/i;
+
+// The recipe of a page without the stray English "of" in its ingredients,
+// unless the page is in English ("2 cups of flour").
+export function dropStrayOf(recipe, lang = '') {
+  if (!recipe || /^en\b/i.test(lang)) return recipe;
+  const text = recipe.ingredients.flatMap((s) => s.items).join('\n');
+  if (!lang && !POLISH_LETTERS.test(text)) return recipe;
+  const ingredients = recipe.ingredients.map((s) => ({ ...s, items: s.items.map((i) => i.replace(STRAY_OF, '$1')) }));
+  return { ...recipe, ingredients };
+}
+
 function parseMeta(m) {
   if (!isObj(m) || !Number.isFinite(m.fetchedAt)) return undefined;
   const out = { fetchedAt: m.fetchedAt };
@@ -737,7 +752,7 @@ function parseMeta(m) {
   }
   if (typeof m.image === 'string' && /^https?:\/\//i.test(m.image)) out.image = m.image.slice(0, 2000);
   if (Number.isFinite(m.attempts)) out.attempts = m.attempts;
-  const recipe = parseRecipe(m.recipe);
+  const recipe = dropStrayOf(parseRecipe(m.recipe), out.lang);
   if (recipe) out.recipe = recipe;
   return out;
 }

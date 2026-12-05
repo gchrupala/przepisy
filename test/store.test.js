@@ -514,3 +514,19 @@ test('a recipe pasted as text waits for the Action, like a page', () => {
   assert.equal(S.titleOf(item), 'Chocolate cake');
   assert.equal(S.recipeSource(item), 'mistral');
 });
+
+test('page recipes lose the stray English "of" unless the page is in English', () => {
+  const ingredients = (lang, items) => {
+    const meta = { fetchedAt: 1, recipe: { ingredients: [{ name: '', items }] } };
+    if (lang) meta.lang = lang;
+    return S.parseDoc({ items: [{ id: 'a', url: 'https://example.com/a', meta }] }).items[0].meta.recipe.ingredients[0].items;
+  };
+  const page = ['1 kg of kapusta kiszona', '2 szt. of cebula', '1 1/2 łyżki of masła', '200 g of śliwki wędzone', 'sól do smaku'];
+  const clean = ['1 kg kapusta kiszona', '2 szt. cebula', '1 1/2 łyżki masła', '200 g śliwki wędzone', 'sól do smaku'];
+  assert.deepEqual(ingredients('pl-PL', page), clean);
+  assert.deepEqual(ingredients('', page), clean);
+  assert.deepEqual(ingredients('en-GB', ['2 cups of flour']), ['2 cups of flour']);
+  assert.deepEqual(ingredients('', ['2 cups of flour']), ['2 cups of flour']);
+  // A hand-corrected recipe is left as typed.
+  assert.equal(S.parseRecipe({ ingredients: [{ items: ['1 kg of kapusta'] }] }).ingredients[0].items[0], '1 kg of kapusta');
+});
