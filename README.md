@@ -21,7 +21,7 @@ Przeglądarka nie może pobierać cudzych stron (CORS), więc robi to workflow `
 1. Dane schema.org na stronie, przez bibliotekę [recipe-scrapers](https://github.com/hhursev/recipe-scrapers). Ma je większość serwisów z przepisami.
 2. Gdy ich brak lub są niepełne: tekst strony czyta model językowy. Claude, gdy w repozytorium jest sekret `ANTHROPIC_API_KEY` (domyślnie `claude-opus-5-5`, zmienna `PRZEPISY_MODEL`); bez niego Mistral, gdy jest sekret `MISTRAL_API_KEY` (domyślnie `mistral-small-latest`, zmienna `PRZEPISY_MISTRAL_MODEL`). Bez żadnego klucza zostają tylko strony z danymi schema.org.
 
-Ten sam model czyta przepis wklejony jako tekst i przepis, który jest tylko zdjęciami (bez strony, tekstu i bez przepisu wpisanego ręcznie): najwyżej 8 pierwszych zdjęć, w kolejności. Gdy dojdzie albo zniknie zdjęcie, czyta je jeszcze raz (`meta.photos` mówi, które przeczytał). Zdjęcia idą wtedy do API Anthropic albo Mistral.
+Ten sam model czyta przepis wklejony jako tekst i przepis, który jest tylko zdjęciami (bez strony, tekstu i bez przepisu wpisanego ręcznie): najwyżej 8 pierwszych zdjęć, w kolejności. Gdy dojdzie albo zniknie zdjęcie, czyta je jeszcze raz (`meta.photos` mówi, które przeczytał). Zdjęcie zrobione bokiem akcja najpierw obraca tekstem do góry (Tesseract), bo Mistral źle czyta tekst bokiem. Zdjęcia idą wtedy do API Anthropic albo Mistral.
 
 Wynik trafia do pola `meta` przepisu; aplikacja ma go po następnej synchronizacji (sama sprawdza kilka razy przez kilka minut po dodaniu). Strony za logowaniem (Instagram, TikTok) zwykle się nie pobiorą.
 

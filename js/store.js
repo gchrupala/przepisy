@@ -165,12 +165,13 @@ export function recipeSource(item) {
   return ['claude', 'mistral'].includes(item.meta.via) ? item.meta.via : 'schema';
 }
 
-// "4", "4 porcje", "dla 4 osób", "4-6 servings", "serves 4" -> { min, max };
+// "4", "4 porcje", "dla 4 osób", "4-6 servings", "serves 4", "per 4 persone"
+// -> { min, max };
 // null when the yield is not a number of people ("około 60 pierogów").
 export function servingsOf(yields) {
   const s = String(yields ?? '').trim().replace(/\s+/g, ' ');
   const m = s.match(
-    /^(?:(?:dla|serves|for|porcje:?|liczba porcji:?|ilość porcji:?)\s+)?(\d{1,3})(?:\s*(?:-|–|do|to)\s*(\d{1,3}))?(?:\s+(?:porcj\p{L}*|os[oó]b\p{L}*|servings?|people|persons?|portions?))?\.?$/iu,
+    /^(?:(?:dla|serves|for|per|porcje:?|liczba porcji:?|ilość porcji:?)\s+)?(\d{1,3})(?:\s*(?:-|–|do|to)\s*(\d{1,3}))?(?:\s+(?:porcj\p{L}*|os[oó]b\p{L}*|servings?|people|persons?|portions?|person[ae]|porzion[ei]))?\.?$/iu,
   );
   if (!m) return null;
   const min = Number(m[1]);

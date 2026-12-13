@@ -54,6 +54,9 @@ test('servings: numbers of people, ranges, and yields that are not people', () =
   assert.deepEqual(S.servingsOf('4-6 porcji'), { min: 4, max: 6 });
   assert.deepEqual(S.servingsOf('Serves 6'), { min: 6, max: 6 });
   assert.deepEqual(S.servingsOf('8 servings'), { min: 8, max: 8 });
+  assert.deepEqual(S.servingsOf('Per 8 persone'), { min: 8, max: 8 });
+  assert.deepEqual(S.servingsOf('4 porzioni'), { min: 4, max: 4 });
+  assert.deepEqual(S.servingsOf('per 4-6 persone'), { min: 4, max: 6 });
   assert.equal(S.servingsOf('około 60 pierogów'), null);
   assert.equal(S.servingsOf('Makes 12'), null);
   assert.equal(S.servingsOf(''), null);
