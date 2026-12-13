@@ -20,6 +20,7 @@ const PAGE_RECIPE = {
 test('tracking parameters go, real ones stay', () => {
   assert.equal(S.cleanUrl('https://example.com/a?utm_source=x&id=5&fbclid=abc#:~:text=foo'), 'https://example.com/a?id=5');
   assert.equal(S.cleanUrl('https://www.instagram.com/p/abc/?igsh=XYZ'), 'https://www.instagram.com/p/abc/');
+  assert.equal(S.cleanUrl('https://www.instagram.com/reel/C1hfEXdLg3S/?fqnt=MXY3OWpsMmM0bWo2Mg=='), 'https://www.instagram.com/reel/C1hfEXdLg3S/');
   assert.equal(S.cleanUrl('https://example.com/search?s=word'), 'https://example.com/search?s=word');
   assert.equal(S.cleanUrl('ftp://example.com/a'), null);
   assert.equal(S.cleanUrl('nie link'), null);
@@ -67,6 +68,55 @@ test('servings: numbers of people, ranges, and yields that are not people', () =
   assert.equal(S.timeLabel(null), '');
 });
 
+test('labels in English', () => {
+  assert.equal(S.yieldsLabel('4 porcje', 'en'), 'Serves 4');
+  assert.equal(S.yieldsLabel('4-6 servings', 'en'), 'Serves 4–6');
+  assert.equal(S.yieldsLabel('about 20 dumplings', 'en'), 'Makes: about 20 dumplings');
+  assert.equal(S.timeLabel(90, 'en'), '1 h 30 min');
+  assert.equal(S.titleOf({ url: '', title: '' }, 'en'), 'Untitled');
+  assert.equal(S.titleOf({ url: '', title: '' }), 'Bez tytułu');
+  // An unknown language (or an index from Array.map) means Polish.
+  assert.equal(S.yieldsLabel('1', 3), 'Dla 1 osoby');
+});
+
+test('shared text of a recipe: facts, parts, numbered steps and the address; no note or tags', () => {
+  const doc = S.emptyDoc();
+  const { item } = S.addItem(doc, { url: 'https://example.com/pierogi?utm_source=x', title: 'Pierogi', note: 'mniej soli', tags: 'obiad' }, min(0), rnd);
+  item.meta = { fetchedAt: min(1), recipe: PAGE_RECIPE };
+  assert.equal(
+    S.recipeText(item),
+    [
+      'Pierogi',
+      'Dla 4 osób · 45 min',
+      '',
+      'Składniki',
+      '',
+      'Ciasto:',
+      '- 200 g mąki',
+      '- 2 jajka',
+      '',
+      'Farsz:',
+      '- 300 g twarogu',
+      '',
+      'Przygotowanie',
+      '1. Zagnieść ciasto.',
+      '2. Ugotować pierogi.',
+      '',
+      'https://example.com/pierogi',
+    ].join('\n'),
+  );
+  assert.match(S.recipeText(item, 'en'), /^Pierogi\nServes 4 · 45 min\n\nIngredients\n/);
+  assert.match(S.recipeText(item, 'en'), /\n\nMethod\n1\. Zagnieść ciasto\./);
+  // Steps are numbered on across parts.
+  S.editRecipe(doc, item.id, { yields: '', ingredients: '', steps: '# A\nraz\n# B\ndwa' }, min(2));
+  assert.equal(S.recipeText(item), 'Pierogi\n45 min\n\nPrzygotowanie\n\nA:\n1. raz\n\nB:\n2. dwa\n\nhttps://example.com/pierogi');
+  // Markdown from the page goes.
+  S.editRecipe(doc, item.id, { yields: '', ingredients: '**200 g** [mąki](https://example.com/m)', steps: '' }, min(3));
+  assert.match(S.recipeText(item), /\n- 200 g mąki\n/);
+  // Without a recipe and a page: only the title.
+  assert.equal(S.recipeText(S.addManual(doc, { title: 'Zupa' }, min(3), rnd)), 'Zupa');
+});
+
 test('recipe text: one line per item, "# name" for parts, bullets and numbers go', () => {
   const text = S.sectionsToText(PAGE_RECIPE.ingredients);
   assert.equal(text, '# Ciasto\n200 g mąki\n2 jajka\n\n# Farsz\n300 g twarogu');
@@ -91,9 +141,40 @@ test('adding a recipe twice keeps one', () => {
   assert.equal(again.existed, true);
   assert.equal(doc.items.length, 1);
   assert.equal(doc.items[0].status, 'done');
-  assert.equal(doc.items[0].title, 'A');
+  assert.equal(doc.items[0].title, '');
+  assert.equal(doc.items[0].sharedTitle, 'A');
   assert.deepEqual(doc.items[0].tags, ['obiad', 'zupy']);
   assert.equal(S.addItem(doc, { url: 'nie link' }, min(3), rnd), null);
+});
+
+test('the title: typed in by hand, else the recipe name from the page, else the shared one', () => {
+  const doc = S.emptyDoc();
+  const { item } = S.addItem(doc, { url: 'https://example.com/a', title: 'Makaron | Food | Gazeta' }, min(0), rnd);
+  assert.equal(S.titleOf(item), 'Makaron | Food | Gazeta');
+  item.meta = { fetchedAt: min(1), title: 'Makaron z fasolą' };
+  assert.equal(S.titleOf(item), 'Makaron z fasolą');
+  S.updateItem(doc, item.id, { title: 'Mac and cheese' }, min(2));
+  assert.equal(S.titleOf(item), 'Mac and cheese');
+  assert.equal(S.filterItems(doc.items, { query: 'food' }).length, 1);
+});
+
+test('old data: a title that names the site counts as the shared one', () => {
+  const old = (id, url, title, site) => ({
+    id, url, title, note: '', tags: [], status: 'todo', addedAt: 1, updatedAt: 1, doneAt: null,
+    meta: { fetchedAt: 2, title: 'Z przepisu', site },
+  });
+  const doc = S.parseDoc({
+    items: [
+      old('a', 'https://www.theguardian.com/food/x', 'How to bake – recipe | Food | The Guardian', 'the Guardian'),
+      old('b', 'https://aniagotuje.pl/przepis/k', 'Kapusta z grzybami | AniaGotuje.pl'),
+      old('c', 'https://www.youtube.com/watch?v=x', 'Rodaballo al horno', ''),
+    ],
+  });
+  assert.deepEqual(doc.items.map(S.titleOf), ['Z przepisu', 'Z przepisu', 'Rodaballo al horno']);
+  assert.equal(doc.items[0].sharedTitle, 'How to bake – recipe | Food | The Guardian');
+  // Once saved with sharedTitle, a typed title stays, even one naming the site.
+  const typed = { ...doc.items[2], title: 'Rodaballo z YouTube' };
+  assert.equal(S.parseDoc({ items: [typed] }).items[0].title, 'Rodaballo z YouTube');
 });
 
 test('updates stamp updatedAt only when something changed; a new address drops the page data', () => {
@@ -319,6 +400,164 @@ test('a recipe typed in by hand without a page', () => {
 test('parseDoc keeps recipes without a page but not items without an address field', () => {
   const doc = S.parseDoc({ items: [{ id: 'a', url: '' }, { id: 'b' }, { id: 'c', url: null }], tombstones: {} });
   assert.deepEqual(doc.items.map((i) => i.id), ['a']);
+});
+
+test('sorting by the time a recipe was last opened', () => {
+  const doc = S.emptyDoc();
+  const a = S.addItem(doc, { url: 'https://example.com/a', title: 'A' }, min(0), rnd).item;
+  const b = S.addItem(doc, { url: 'https://example.com/b', title: 'B' }, min(1), rnd).item;
+  S.addItem(doc, { url: 'https://example.com/c', title: 'C' }, min(2), rnd);
+  S.addItem(doc, { url: 'https://example.com/d', title: 'D' }, min(3), rnd);
+  const titles = (opts) => S.filterItems(doc.items, opts).map(S.titleOf);
+  const openedAt = { [a.id]: min(10), [b.id]: min(20), gone: min(30) };
+  assert.deepEqual(titles({ openedAt }), ['D', 'C', 'B', 'A']);
+  assert.deepEqual(titles({ sort: 'opened', openedAt }), ['B', 'A', 'D', 'C']);
+  assert.deepEqual(titles({ sort: 'opened' }), ['D', 'C', 'B', 'A']);
+  assert.deepEqual(titles({ sort: 'opened', openedAt, status: 'todo' }), ['B', 'A', 'D', 'C']);
+});
+
+test('Markdown in recipe lines: bold kept as bold, links as their text', () => {
+  assert.deepEqual(S.textSpans('Por eso **pelar éstos**. Así.'), [
+    { text: 'Por eso ', strong: false },
+    { text: 'pelar éstos', strong: true },
+    { text: '. Así.', strong: false },
+  ]);
+  assert.deepEqual(S.textSpans('Ver [Receta de ceviche](https://example.com/c) aquí'), [{ text: 'Ver Receta de ceviche aquí', strong: false }]);
+  assert.deepEqual(S.textSpans('2 * 3 jajka, 5 ** 2'), [{ text: '2 * 3 jajka, 5 ** 2', strong: false }]);
+  assert.deepEqual(S.textSpans(''), []);
+});
+
+test('scaling ingredient amounts', () => {
+  assert.equal(S.scaleLine('500 g mąki pszennej np. typ 500', 2), '1000 g mąki pszennej np. typ 500');
+  assert.equal(S.scaleLine('2 łyżki oleju - 50 ml', 1.5), '3 łyżki oleju - 75 ml');
+  assert.equal(S.scaleLine('pół łyżeczki soli', 2), '1 łyżeczka soli');
+  assert.equal(S.scaleLine('1,5 kg jabłek', 2), '3 kg jabłek');
+  assert.equal(S.scaleLine('1,5 kg jabłek', 0.5), '0,8 kg jabłek');
+  assert.equal(S.scaleLine('sok z ½ – 1 cytryny', 2), 'sok z 1 – 2 cytryny');
+  assert.equal(S.scaleLine('1 1/2 cups flour', 2), '3 cups flour');
+  assert.equal(S.scaleLine('3/4 cup milk', 2), '1½ cups milk');
+  assert.equal(S.scaleLine('0.5 l water', 3), '1.5 l water');
+  assert.equal(S.scaleLine('3 jajka', 0.5), '1½ jajka');
+  assert.equal(S.scaleLine('tortownica 24 cm, piekarnik 180°C, 20 minut', 2), 'tortownica 24 cm, piekarnik 180°C, 20 minut');
+  assert.equal(S.scaleLine('blaszka 21 x 27 cm', 2), 'blaszka 21 x 27 cm');
+  assert.equal(S.scaleLine('barwnik E120', 2), 'barwnik E120');
+  assert.equal(S.scaleLine('sól do smaku', 2), 'sól do smaku');
+  assert.equal(S.scaleLine('200 g masła', 1), '200 g masła');
+  assert.equal(S.scaleLine('100 g sera', 1 / 3), '33 g sera');
+  assert.equal(S.scaleLine('300 g sera', 1.5), '450 g sera');
+  assert.equal(S.scaleLine('¾ to 1 cup onion, cubed to ¾ x ¾ inch', 1.5), '1⅛ to 1½ cups onion, cubed to ¾ x ¾ inch');
+  assert.equal(S.formatAmount(2.4), '2,4');
+  assert.equal(S.formatAmount(0.25), '¼');
+  assert.equal(S.formatAmount(333), '335');
+});
+
+test('measures written as words count as one and take the right form', () => {
+  assert.equal(S.scaleLine('szklanka gorącej wody - 250 ml', 2), '2 szklanki gorącej wody - 500 ml');
+  assert.equal(S.scaleLine('Szklanka mąki', 5), '5 szklanek mąki');
+  assert.equal(S.scaleLine('szklanka mąki', 0.5), '½ szklanki mąki');
+  assert.equal(S.scaleLine('szczypta soli', 3), '3 szczypty soli');
+  assert.equal(S.scaleLine('ząbek czosnku', 1.5), '1½ ząbka czosnku');
+  assert.equal(S.scaleLine('- łyżka masła', 2), '- 2 łyżki masła');
+  assert.equal(S.scaleLine('a cup of flour', 2), '2 cups of flour');
+  assert.equal(S.scaleLine('A pinch of salt', 0.5), '½ pinch of salt');
+  assert.equal(S.scaleLine('una taza de arroz', 3), '3 tazas de arroz');
+  assert.equal(S.scaleLine('1 łyżeczka soli', 2), '2 łyżeczki soli');
+  assert.equal(S.scaleLine('2 łyżki oleju', 2.5), '5 łyżek oleju');
+  assert.equal(S.scaleLine('2 łyżki oleju', 11), '22 łyżki oleju');
+  assert.equal(S.scaleLine('1 jajko', 2), '2 jajka');
+  assert.equal(S.scaleLine('2 cups flour', 0.5), '1 cup flour');
+  assert.equal(S.scaleLine('1 cebula', 2), '2 cebula');
+  assert.equal(S.scaleLine('cebula', 2), 'cebula');
+  assert.equal(S.scaleLine('Spicchio di aglio 1', 2), 'Spicchio di aglio 2');
+  assert.equal(S.scaleLine('Aglio 1 spicchio', 3), 'Aglio 3 spicchi');
+  assert.equal(S.scaleLine('3 clove(s) of garlic', 2), '6 clove(s) of garlic');
+});
+
+test('titles lose a separator left at the end', () => {
+  assert.equal(S.titleOf({ title: '', url: 'https://example.com/a', meta: { title: 'Kapusta z grzybami |' } }), 'Kapusta z grzybami');
+  assert.equal(S.titleOf({ title: 'Leczo – ', url: 'https://example.com/a' }), 'Leczo');
+  assert.equal(S.titleOf({ title: 'Pierogi | Ania Gotuje', url: 'https://example.com/a' }), 'Pierogi | Ania Gotuje');
+  assert.equal(S.titleOf({ title: 'Kapusta z grzybami | AniaGotuje.pl', url: 'https://aniagotuje.pl/przepis/kapusta-z-grzybami' }), 'Kapusta z grzybami');
+  assert.equal(S.titleOf({ title: 'Leczo - Kwestia Smaku', url: 'https://www.kwestiasmaku.com/przepis/leczo' }), 'Leczo');
+  assert.equal(S.titleOf({ title: 'Easy pancakes | Good Food', url: 'https://www.bbcgoodfood.com/x', meta: { fetchedAt: 1, site: 'Good Food' } }), 'Easy pancakes');
+  assert.equal(S.titleOf({ title: 'Dificultad: bajo | Comensales: 4', url: 'https://canalcocina.es/x' }), 'Dificultad: bajo | Comensales: 4');
+  assert.equal(S.titleOf({ title: ' | ', url: 'https://example.com/a' }), 'example.com/a');
+});
+
+test('a recipe pasted as text waits for the Action, like a page', () => {
+  const text = 'Moist chocolate cake\r\n\r\ningredients:\nsugar: one cup (200 gr)\nPinch of salt\n\nmix dry ingredients';
+  assert.equal(S.isRecipeText(text), true);
+  assert.equal(S.isRecipeText('pierogi ruskie'), false);
+  assert.equal(S.isRecipeText('a\n\nb'), false);
+
+  const doc = S.emptyDoc();
+  const { item, existed } = S.addText(doc, text, min(0), rnd);
+  assert.equal(existed, false);
+  assert.equal(item.url, '');
+  assert.equal(item.title, '');
+  assert.equal(item.sourceText.includes('\r'), false);
+  assert.equal(S.titleOf(item), 'Moist chocolate cake');
+  assert.equal(S.isBlank(item), false);
+  assert.equal(S.waitingForMeta(doc), true);
+  assert.equal(S.filterItems(doc.items, { query: 'salt' }).length, 1);
+  assert.equal(S.addText(doc, text, min(1), rnd).existed, true);
+  assert.equal(doc.items.length, 1);
+
+  // It survives saving; a recipe without the text gets no such field.
+  const saved = S.parseDoc(JSON.parse(JSON.stringify(doc)));
+  assert.equal(saved.items[0].sourceText, item.sourceText);
+  assert.equal('sourceText' in S.addManual(saved, {}, min(2), rnd), false);
+  assert.equal('sourceText' in S.parseDoc(JSON.parse(JSON.stringify(saved))).items[1], false);
+
+  // The Action reads it: its title and recipe win over the first line.
+  item.meta = { fetchedAt: min(3), title: 'Chocolate cake', via: 'mistral', recipe: PAGE_RECIPE };
+  assert.equal(S.waitingForMeta(doc), false);
+  assert.equal(S.titleOf(item), 'Chocolate cake');
+  assert.equal(S.recipeSource(item), 'mistral');
+});
+
+test('page recipes lose the stray English "of" unless the page is in English', () => {
+  const ingredients = (lang, items) => {
+    const meta = { fetchedAt: 1, recipe: { ingredients: [{ name: '', items }] } };
+    if (lang) meta.lang = lang;
+    return S.parseDoc({ items: [{ id: 'a', url: 'https://example.com/a', meta }] }).items[0].meta.recipe.ingredients[0].items;
+  };
+  const page = ['1 kg of kapusta kiszona', '2 szt. of cebula', '1 1/2 łyżki of masła', '200 g of śliwki wędzone', 'sól do smaku'];
+  const clean = ['1 kg kapusta kiszona', '2 szt. cebula', '1 1/2 łyżki masła', '200 g śliwki wędzone', 'sól do smaku'];
+  assert.deepEqual(ingredients('pl-PL', page), clean);
+  assert.deepEqual(ingredients('', page), clean);
+  assert.deepEqual(ingredients('en-GB', ['2 cups of flour']), ['2 cups of flour']);
+  assert.deepEqual(ingredients('', ['2 cups of flour']), ['2 cups of flour']);
+  // A hand-corrected recipe is left as typed.
+  assert.equal(S.parseRecipe({ ingredients: [{ items: ['1 kg of kapusta'] }] }).ingredients[0].items[0], '1 kg of kapusta');
+});
+
+test('an Instagram reel shared again with another tracking code is the same recipe', () => {
+  const saved = 'https://www.instagram.com/reel/C1hfEXdLg3S/?fqnt=MXY3OWpsMmM0bWo2Mg==';
+  // Saved before fqnt counted as tracking: the address is cleaned when the data is read.
+  const doc = S.parseDoc({ items: [{ id: 'a', url: saved, addedAt: 1, updatedAt: 1 }], tombstones: {} });
+  assert.equal(doc.items[0].url, 'https://www.instagram.com/reel/C1hfEXdLg3S/');
+  const again = S.addItem(doc, { url: 'https://www.instagram.com/reel/C1hfEXdLg3S/?fqnt=OTHER&igsh=xyz' }, min(5), rnd);
+  assert.equal(again.existed, true);
+  assert.equal(doc.items.length, 1);
+  // Other parameters of Instagram addresses stay.
+  assert.equal(S.cleanUrl('https://www.instagram.com/reel/C1hfEXdLg3S/?img_index=2&fqnt=x'), 'https://www.instagram.com/reel/C1hfEXdLg3S/?img_index=2');
+});
+
+test('a recipe read from an Instagram caption: ingredients only, by Mistral', () => {
+  const meta = {
+    fetchedAt: 1796459700000,
+    site: 'Instagram',
+    author: 'kucharka',
+    via: 'mistral',
+    title: 'Ciasto migdałowe z ricottą',
+    recipe: { ingredients: [{ name: '', items: ['115 g masła', '3/4 szklanki cukru', '4 jajka'] }] },
+  };
+  const [item] = S.parseDoc({ items: [{ id: 'a', url: 'https://www.instagram.com/reel/C1hfEXdLg3S/', meta }], tombstones: {} }).items;
+  assert.equal(S.titleOf(item), 'Ciasto migdałowe z ricottą');
+  assert.equal(S.recipeSource(item), 'mistral');
+  assert.deepEqual(S.recipeOf(item), { ingredients: meta.recipe.ingredients, steps: [] });
+  assert.equal(S.scaleLine('3/4 szklanki cukru', 2), '1½ szklanki cukru');
 });
 
 test('own photos: adding, the main one, deleting with a tombstone', () => {

@@ -6,15 +6,18 @@ Aplikacja webowa (PWA) do zbierania przepisów z sieci. Statyczne pliki w katalo
 - `js/sync.js`: synchronizacja z `<osoba>/przepisy.json` w prywatnym repozytorium. `parsePerson` musi dawać ten sam folder co w Myo, MaxApkach i Doczytaniach.
 - `js/photos.js`: własne zdjęcia na urządzeniu (IndexedDB `przepisy-zdjecia`) i ich zmniejszanie.
 - `js/app.js`: widoki i zdarzenia.
+- `js/i18n.js`: teksty interfejsu po polsku i angielsku (`t(klucz, …)`). Nowy tekst dopisz do obu słowników; test sprawdza, że mają te same klucze. Język wybiera się przełącznikiem PL | EN na liście albo w ustawieniach (`prefs.lang`: `auto`, `pl`, `en`); `auto` bierze język przeglądarki.
+- Wielkość tekstu (`prefs.text`: `normal`, `large`, `larger`) to `data-text` na `<html>`, które zmienia bazowy rozmiar czcionki (125%, 150%). Rozmiary tekstu w `styles.css` podawaj w `rem` albo `em`, nie w `px`, żeby rosły razem z nim.
 - `sw.js`: nowe pliki dopisz do `APP_FILES`; przy każdej zmianie plików aplikacji podbij `VERSION`. Usuwa tylko własne stare cache (prefiks `przepisy-app-`), bo inne aplikacje na gchrupala.github.io dzielą cache.
 - Przepis ze strony (`meta`, z `meta.recipe`) dopisuje skrypt `.github/scripts/przepisy_recipes.py` w gchrupala/app-data. Nie zmienia `updatedAt`; `meta` łączy się według `meta.fetchedAt`. Zmiana formatu `meta` wymaga zmian po obu stronach (`parseMeta`).
-- Przepis bez strony ma `url: ''` i tylko pole `recipe`; akcja go pomija (`needs_work`).
+- Przepis bez strony ma `url: ''`. Wpisany ręcznie ma tylko pole `recipe`; akcja go pomija (`needs_work`). Wklejony albo udostępniony jako tekst bez linku (`addText`, `isRecipeText`) ma pole `sourceText`; akcja czyta go modelem (`from_text`) i zapisuje wynik w `meta`, jak przy stronie.
 - Poprawka ręczna to pole `recipe` przepisu; łączy się według `updatedAt` i ma pierwszeństwo przed `meta.recipe`.
+- Tytuł: `title` to tytuł wpisany ręcznie, `sharedTitle` to tytuł, który przyszedł z udostępnionym adresem (zwykle tytuł strony). Wyświetlany jest `title`, potem `meta.title`, potem `sharedTitle` (`titleOf`).
 - Własne zdjęcia: w danych tylko `photos: [id]` (pierwsze główne), pliki `<osoba>/przepisy-zdjecia/<id>.jpg`. `photos` łączy się jako suma obu kopii, a usunięte zdjęcie (także z usuniętym przepisem) dostaje tombstone pod swoim id. Plik znika z repozytorium dopiero minutę po usunięciu (`PHOTO_GRACE`, na „Cofnij”). Zdjęcia idą do repozytorium przed danymi. Akcja ich nie dotyka (uruchamia się tylko na `*/przepisy.json`).
 
 ## Zasady
 
-- Interfejs po polsku. Komentarze w kodzie po angielsku.
+- Interfejs po polsku i po angielsku: żadnych tekstów na sztywno w `app.js`. Słowa w `store.js` (etykiety porcji i czasu, tekst do udostępnienia) biorą argument `lang`. Komentarze w kodzie po angielsku.
 - Dane w `localStorage` pod `przepisy:v1`; zmiany modelu muszą wczytywać stare dane (`parseDoc`).
 - Token GitHuba pod osobnym kluczem `przepisy:sync`; nie może trafić do danych ani kopii.
 - Każde usunięcie dopisuje tombstone, inaczej przepis wróci z innego urządzenia.
