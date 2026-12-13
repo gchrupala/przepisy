@@ -450,6 +450,7 @@ async function addPhotos(itemId, files) {
     photoUrls.set(photoKey(id, 'full'), URL.createObjectURL(pictures.full));
     photoUrls.set(photoKey(id, 'mini'), URL.createObjectURL(pictures.mini));
     added += 1;
+    sync.metaChecks = 0; // GitHub reads new photos of a recipe
     persist();
     render();
     refreshSheetPhotos();
@@ -605,8 +606,10 @@ const thumbTag = (item) => (item.photos?.length ? photoImg(item.photos[0], 'mini
 // What the list says about a recipe that has none yet.
 function recipeState(item) {
   if (S.recipeOf(item)) return '';
-  if (!item.url && !item.sourceText) return item.photos?.length ? '' : t('stateBlank');
-  if (!item.meta) return t('stateWaiting');
+  if (!item.url && !item.sourceText) {
+    if (!item.photos?.length) return t('stateBlank');
+    if (S.photosToRead(item)) return t('stateWaiting');
+  } else if (!item.meta) return t('stateWaiting');
   return item.meta.error ? t('stateFailed') : t('stateNone');
 }
 
@@ -643,12 +646,22 @@ function recipeNotice(item) {
   const recipe = S.recipeOf(item);
   const meta = item.meta;
   if (item.recipe && !item.recipe.ingredients.length && !item.recipe.steps.length && !item.recipe.yields) {
-    return `<p class="notice">${t('pageRecipeHidden')} ${actionLink('recipe-reset')(t('showAgain'))}</p>`;
+    return `<p class="notice">${t(item.url ? 'pageRecipeHidden' : 'readRecipeHidden')} ${actionLink('recipe-reset')(t('showAgain'))}</p>`;
+  }
+  // Photos of a recipe (cookbook pages, a card): GitHub reads them too.
+  if (!item.url && !item.sourceText) {
+    if (!item.photos?.length) {
+      return recipe ? '' : `<p class="notice">${t('recipeBlank')} ${t('fillInOrPhoto', actionLink('edit-recipe'), photoInput('link'))}</p>`;
+    }
+    if (S.photosToRead(item)) {
+      if (recipe) return `<p class="notice">${t('photosReread')}</p>`;
+      return `<p class="notice">${syncConfig ? t('photosSoon') : t('photosNeedSync', actionLink('settings'), actionLink('edit-recipe'))}</p>`;
+    }
+    if (recipe || !meta) return '';
+    if (meta.error) return `<p class="notice">${t('photosFailed', esc(meta.error), (meta.attempts ?? 1) < 3, actionLink('edit-recipe'))}</p>`;
+    return `<p class="notice">${t('noRecipeInPhotos', meta.via === 'page', actionLink('edit-recipe'))}</p>`;
   }
   if (recipe) return '';
-  if (!item.url && !item.sourceText) {
-    return item.photos?.length ? '' : `<p class="notice">${t('recipeBlank')} ${t('fillInOrPhoto', actionLink('edit-recipe'), photoInput('link'))}</p>`;
-  }
   // A recipe pasted as text is read like a page, with its own wording.
   const text = !item.url;
   if (!meta) {
@@ -744,7 +757,12 @@ function recipeView(item) {
       ? `<button class="icon-btn${ui.wake ? ' wake-on' : ''}" type="button" data-action="wake" aria-pressed="${Boolean(ui.wake)}" aria-label="${t('keepAwake')}" title="${ui.wake ? t('wakeOn') : t('keepAwake')}">${ICON.sun}</button>`
       : '';
   const read = S.recipeSource(item);
-  const sourceKind = item.url ? read : item.sourceText ? (read === 'claude' || read === 'mistral' ? `text_${read}` : read) : recipe && 'own';
+  const model = read === 'claude' || read === 'mistral';
+  const sourceKind = item.url
+    ? read
+    : item.sourceText
+      ? model ? `text_${read}` : read
+      : model ? `photos_${read}` : read === 'hand' && item.meta?.recipe ? 'hand' : recipe && 'own';
   const source = sourceKind ? t(`source_${sourceKind}`) : '';
   const origin = item.url
     ? `<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(S.siteOf(item))} ${ICON.out}</a>${author}`
@@ -888,7 +906,7 @@ function itemForm(item) {
 
 function recipeForm(item) {
   const f = ui.editBase ?? S.recipeToForm(null);
-  const reset = item.recipe && item.meta?.recipe ? `<button type="button" class="btn" data-action="recipe-reset">${t('restorePage')}</button>` : '<span></span>';
+  const reset = item.recipe && item.meta?.recipe ? `<button type="button" class="btn" data-action="recipe-reset">${t(item.url ? 'restorePage' : 'restoreRead')}</button>` : '<span></span>';
   return `<form method="dialog" id="recipe-form" class="edit">
     <div class="sheet-head">
       <h2>${t('recipe')}</h2>
@@ -1545,6 +1563,7 @@ function onClick(e) {
       const photoId = itemById(v.itemId)?.photos?.[v.index];
       v.confirmDelete = false;
       if (photoId && S.removePhoto(doc, v.itemId, photoId, Date.now())) {
+        sync.metaChecks = 0;
         persist();
         if (!itemById(v.itemId).photos?.length) closeViewer();
         render();

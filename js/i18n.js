@@ -84,6 +84,7 @@ const pl = {
 
   // one recipe
   pageRecipeHidden: 'Przepis ze strony jest ukryty.',
+  readRecipeHidden: 'Odczytany przepis jest ukryty.',
   showAgain: 'Pokaż go znowu',
   recipeBlank: 'Ten przepis jest jeszcze pusty.',
   recipeSoon: 'Przepis pojawi się za minutę lub dwie, gdy GitHub pobierze stronę.',
@@ -109,6 +110,18 @@ const pl = {
   source_own: 'Przepis wpisany ręcznie.',
   source_text_claude: 'Przepis odczytany z wklejonego tekstu przez model Claude; może mieć błędy.',
   source_text_mistral: 'Przepis odczytany z wklejonego tekstu przez model Mistral; może mieć błędy.',
+  source_photos_claude: 'Przepis odczytany ze zdjęć przez model Claude; może mieć błędy.',
+  source_photos_mistral: 'Przepis odczytany ze zdjęć przez model Mistral; może mieć błędy.',
+  photosSoon: 'Składniki i kroki pojawią się za minutę lub dwie, gdy GitHub odczyta zdjęcia.',
+  photosNeedSync: (settings, fill) =>
+    `Przepis ze zdjęć odczytuje GitHub. Połącz aplikację z GitHubem w ${settings('ustawieniach')} albo ${fill('wpisz przepis sam')}.`,
+  photosReread: 'Zdjęcia się zmieniły: po synchronizacji GitHub odczyta przepis jeszcze raz.',
+  photosFailed: (error, again, fill) =>
+    `Nie udało się odczytać zdjęć (${error}).${again ? ' GitHub spróbuje jeszcze raz za dzień.' : ''} Możesz ${fill('wpisać przepis sam')}.`,
+  noRecipeInPhotos: (noModel, fill) =>
+    noModel
+      ? `Zdjęcia czekają na odczyt: model językowy jest wyłączony (brak klucza w repozytorium). Możesz ${fill('wpisać przepis sam')}.`
+      : `Na zdjęciach nie znaleziono przepisu. Możesz ${fill('wpisać go sam')}.`,
   pastedText: 'Wklejony tekst',
   ingredients: 'Składniki',
   method: 'Przygotowanie',
@@ -149,6 +162,7 @@ const pl = {
   alreadySaved: 'Już był zapisany',
   recipe: 'Przepis',
   restorePage: 'Przywróć przepis ze strony',
+  restoreRead: 'Przywróć odczytany przepis',
   formHelp: 'Jeden składnik albo krok w wierszu. Wiersz zaczynający się od # to nagłówek części, np. „# Ciasto”.',
   servings: 'Dla ilu osób',
   servingsExample: 'np. 4 albo „około 20 pierogów”',
@@ -178,7 +192,7 @@ const pl = {
   helpComputer: 'Dodawanie na komputerze',
   whereFrom: 'Skąd się bierze przepis',
   whereFromBody:
-    'Przeglądarka nie może pobierać cudzych stron, więc robi to GitHub Action w repozytorium z danymi, po każdej synchronizacji. Większość stron z przepisami ma w kodzie dane przepisu (schema.org); wtedy porcje, składniki i kroki są takie jak na stronie. Inne strony czyta model językowy: Claude, jeśli w repozytorium jest sekret <code>ANTHROPIC_API_KEY</code>, a bez niego Mistral, jeśli jest sekret <code>MISTRAL_API_KEY</code>.',
+    'Przeglądarka nie może pobierać cudzych stron, więc robi to GitHub Action w repozytorium z danymi, po każdej synchronizacji. Większość stron z przepisami ma w kodzie dane przepisu (schema.org); wtedy porcje, składniki i kroki są takie jak na stronie. Inne strony czyta model językowy: Claude, jeśli w repozytorium jest sekret <code>ANTHROPIC_API_KEY</code>, a bez niego Mistral, jeśli jest sekret <code>MISTRAL_API_KEY</code>. Ten sam model odczytuje przepisy wklejone jako tekst i przepisy ze zdjęć (np. stron z książki; najwyżej 8 pierwszych zdjęć).',
   whereFromNote:
     'Strony za logowaniem (Instagram, TikTok, część serwisów) zwykle się nie pobiorą. Taki przepis można wpisać samemu: „Wpisz przepis” w widoku przepisu.',
   rename: 'Zmień nazwę',
@@ -220,7 +234,7 @@ const pl = {
   addPhoto: 'Dodaj zdjęcie',
   fillInOrPhoto: (fill, photo) => `${fill('Wpisz go')} albo ${photo('dodaj zdjęcie')}.`,
   photoOfRecipe: 'Dodaj zdjęcie przepisu',
-  photoInsteadOfTyping: 'Np. strony z książki albo kartki. Nie trzeba wtedy przepisywać.',
+  photoInsteadOfTyping: 'Np. strony z książki albo kartki. GitHub odczyta z nich składniki i kroki, nie trzeba przepisywać.',
   addingPhotos: (n) => (n > 1 ? `Dodaję zdjęcia (${n})…` : 'Dodaję zdjęcie…'),
   photosAdded: (n) => (n > 1 ? `Dodano zdjęcia: ${n}.` : 'Dodano zdjęcie.'),
   photosUnread: (n, some) =>
@@ -317,6 +331,7 @@ const en = {
 
   // one recipe
   pageRecipeHidden: 'The recipe from the page is hidden.',
+  readRecipeHidden: 'The recipe as read is hidden.',
   showAgain: 'Show it again',
   recipeBlank: 'This recipe is still empty.',
   recipeSoon: 'The recipe will appear in a minute or two, once GitHub fetches the page.',
@@ -342,6 +357,18 @@ const en = {
   source_own: 'Recipe written by hand.',
   source_text_claude: 'Recipe read from the pasted text by the Claude model; it may contain mistakes.',
   source_text_mistral: 'Recipe read from the pasted text by the Mistral model; it may contain mistakes.',
+  source_photos_claude: 'Recipe read from the photos by the Claude model; it may contain mistakes.',
+  source_photos_mistral: 'Recipe read from the photos by the Mistral model; it may contain mistakes.',
+  photosSoon: 'The ingredients and steps will appear in a minute or two, once GitHub reads the photos.',
+  photosNeedSync: (settings, fill) =>
+    `GitHub reads the recipe from the photos. Connect the app to GitHub in ${settings('settings')}, or ${fill('enter the recipe yourself')}.`,
+  photosReread: 'The photos changed: GitHub will read the recipe again after syncing.',
+  photosFailed: (error, again, fill) =>
+    `The photos could not be read (${error}).${again ? ' GitHub will try again in a day.' : ''} You can ${fill('enter the recipe yourself')}.`,
+  noRecipeInPhotos: (noModel, fill) =>
+    noModel
+      ? `The photos are waiting to be read: the language model is off (no key in the repository). You can ${fill('enter the recipe yourself')}.`
+      : `No recipe was found in the photos. You can ${fill('enter it yourself')}.`,
   pastedText: 'Pasted text',
   ingredients: 'Ingredients',
   method: 'Method',
@@ -382,6 +409,7 @@ const en = {
   alreadySaved: 'Already saved',
   recipe: 'Recipe',
   restorePage: 'Restore the recipe from the page',
+  restoreRead: 'Restore the recipe as read',
   formHelp: 'One ingredient or step per line. A line starting with # is the heading of a part, e.g. “# Dough”.',
   servings: 'Servings',
   servingsExample: 'e.g. 4 or “about 20 dumplings”',
@@ -411,7 +439,7 @@ const en = {
   helpComputer: 'Adding on a computer',
   whereFrom: 'Where the recipe comes from',
   whereFromBody:
-    'The browser cannot fetch other sites’ pages, so a GitHub Action in the data repository does it after each sync. Most recipe sites have the recipe data in their code (schema.org); then the servings, ingredients and steps are as on the page. Other pages are read by a language model: Claude if the repository has the secret <code>ANTHROPIC_API_KEY</code>, otherwise Mistral if it has the secret <code>MISTRAL_API_KEY</code>.',
+    'The browser cannot fetch other sites’ pages, so a GitHub Action in the data repository does it after each sync. Most recipe sites have the recipe data in their code (schema.org); then the servings, ingredients and steps are as on the page. Other pages are read by a language model: Claude if the repository has the secret <code>ANTHROPIC_API_KEY</code>, otherwise Mistral if it has the secret <code>MISTRAL_API_KEY</code>. The same model reads recipes pasted as text and recipes from photos (e.g. cookbook pages; the first 8 photos at most).',
   whereFromNote:
     'Pages behind a login (Instagram, TikTok, some other sites) usually cannot be fetched. You can enter such a recipe yourself: “Enter recipe” in the recipe view.',
   rename: 'Rename',
@@ -453,7 +481,7 @@ const en = {
   addPhoto: 'Add photo',
   fillInOrPhoto: (fill, photo) => `${fill('Enter it')} or ${photo('add a photo')}.`,
   photoOfRecipe: 'Add a photo of the recipe',
-  photoInsteadOfTyping: 'E.g. a cookbook page or a recipe card, instead of typing it in.',
+  photoInsteadOfTyping: 'E.g. a cookbook page or a recipe card. GitHub reads the ingredients and steps from it, no need to type them in.',
   addingPhotos: (n) => (n > 1 ? `Adding ${n} photos…` : 'Adding the photo…'),
   photosAdded: (n) => (n > 1 ? `${n} photos added.` : 'Photo added.'),
   photosUnread: (n, some) => (n > 1 ? `${n} files could not be read.` : some ? 'One file could not be read.' : 'The photo could not be read.'),

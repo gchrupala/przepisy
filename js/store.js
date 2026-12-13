@@ -17,11 +17,12 @@
 //     The pictures are <person>/przepisy-zdjecia/<id>.jpg in the repository
 //     (js/sync.js) and in IndexedDB on each device (js/photos.js). Copies
 //     merge as a union; a deleted photo leaves a tombstone under its id,
-//     like a deleted recipe.
+//     like a deleted recipe. On a recipe without a page, a pasted text or a
+//     recipe typed in, the Action reads the recipe from them (readsPhotos).
 //   meta (optional, filled in by the GitHub Action in the data repository,
 //   .github/scripts/przepisy_recipes.py in gchrupala/app-data):
 //     { fetchedAt, title, description, site, author, image, lang, via,
-//       error, attempts, finalUrl, recipe }
+//       error, attempts, finalUrl, recipe, photos (the ids read) }
 // Recipe: { yields: '4 porcje' (as the page says it), time (minutes),
 //           ingredients: [Section], steps: [Section] }
 // Section: { name ('' = no heading), items: [string] }
@@ -36,6 +37,8 @@ const MAX_TEXT = 2000;
 const MAX_SOURCE = 20000;
 const MAX_LINES = 120;
 export const MAX_PHOTOS = 30;
+// The Action reads the first photos only (MAX_PHOTOS in przepisy_recipes.py).
+export const MAX_PHOTOS_READ = 8;
 
 export const emptyDoc = () => ({ przepisy: DOC_VERSION, items: [], tombstones: {} });
 
@@ -457,6 +460,21 @@ export function parsePhotos(x) {
   return [...new Set(x.filter((p) => typeof p === 'string' && PHOTO_ID.test(p)))].slice(0, MAX_PHOTOS);
 }
 
+// Whether the Action reads the recipe from the photos: a recipe without a
+// page, a pasted text or a recipe typed in (then photos show the dish).
+export const readsPhotos = (item) => !item.url && !item.sourceText && !item.recipe && Boolean(item.photos?.length);
+
+// Whether the photos wait to be read: added, or changed since the last
+// reading. The order does not count (another main photo is no new page),
+// as in photos_read in przepisy_recipes.py.
+export function photosToRead(item) {
+  if (!readsPhotos(item)) return false;
+  const read = item.meta?.photos;
+  if (!read) return true;
+  const now = item.photos.slice(0, MAX_PHOTOS_READ);
+  return read.length !== now.length || now.some((p) => !read.includes(p));
+}
+
 // The photos of both copies: the order of the first, then the others.
 const unionPhotos = (first, second) => parsePhotos([...(first ?? []), ...(second ?? [])]);
 
@@ -823,6 +841,7 @@ function parseMeta(m) {
   }
   if (typeof m.image === 'string' && /^https?:\/\//i.test(m.image)) out.image = m.image.slice(0, 2000);
   if (Number.isFinite(m.attempts)) out.attempts = m.attempts;
+  if (Array.isArray(m.photos)) out.photos = parsePhotos(m.photos);
   const recipe = dropStrayOf(parseRecipe(m.recipe), out.lang);
   if (recipe) out.recipe = recipe;
   return out;
@@ -1009,4 +1028,4 @@ export function stableJson(value) {
 }
 
 // Recipes still waiting for the Action.
-export const waitingForMeta = (doc) => doc.items.some((i) => (i.url || i.sourceText) && !i.meta);
+export const waitingForMeta = (doc) => doc.items.some((i) => ((i.url || i.sourceText) && !i.meta) || photosToRead(i));

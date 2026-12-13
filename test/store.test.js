@@ -675,3 +675,48 @@ test('photos go for good only when deleted a while ago and in no recipe', () => 
   doc.tombstones[other.id] = min(3);
   assert.equal(S.photoGone(doc, 'p3-cccccc', other.id, min(3) + S.PHOTO_GRACE), true);
 });
+
+test('a recipe that is only photos waits for the Action to read them', () => {
+  const doc = S.emptyDoc();
+  const item = S.addManual(doc, { title: 'Sernik babci' }, min(0), rnd);
+  assert.equal(S.readsPhotos(item), false);
+  S.addPhoto(doc, item.id, 'p1-aaaaaa', min(1));
+  S.addPhoto(doc, item.id, 'p2-bbbbbb', min(2));
+  assert.equal(S.readsPhotos(item), true);
+  assert.equal(S.photosToRead(item), true);
+  assert.equal(S.waitingForMeta(doc), true);
+
+  // The Action read both; meta.photos survives saving.
+  item.meta = { fetchedAt: min(3), via: 'claude', title: 'Sernik', photos: ['p1-aaaaaa', 'p2-bbbbbb'], recipe: PAGE_RECIPE };
+  const saved = S.parseDoc(JSON.parse(JSON.stringify(doc))).items[0];
+  assert.deepEqual(saved.meta.photos, ['p1-aaaaaa', 'p2-bbbbbb']);
+  assert.equal(S.photosToRead(saved), false);
+  assert.equal(S.waitingForMeta(doc), false);
+  assert.equal(S.recipeSource(item), 'claude');
+  assert.equal(S.titleOf(item), 'Sernik babci'); // the title typed in stays
+
+  // Another main photo is no new reading; a new or deleted photo is.
+  S.setMainPhoto(doc, item.id, 'p2-bbbbbb', min(4));
+  assert.equal(S.photosToRead(item), false);
+  S.addPhoto(doc, item.id, 'p3-cccccc', min(5));
+  assert.equal(S.photosToRead(item), true);
+  S.removePhoto(doc, item.id, 'p3-cccccc', min(6));
+  assert.equal(S.photosToRead(item), false);
+  S.removePhoto(doc, item.id, 'p1-aaaaaa', min(7));
+  assert.equal(S.photosToRead(item), true);
+
+  // Only the first MAX_PHOTOS_READ are read.
+  item.meta.photos = item.photos.slice();
+  for (let i = 1; i < S.MAX_PHOTOS_READ; i++) S.addPhoto(doc, item.id, `x${i}-aaaaaa`, min(8));
+  item.meta.photos = item.photos.slice();
+  S.addPhoto(doc, item.id, 'y-aaaaaa', min(9));
+  assert.equal(item.photos.length, S.MAX_PHOTOS_READ + 1);
+  assert.equal(S.photosToRead(item), false);
+
+  // A recipe typed in, a pasted text or a page: their photos are not read.
+  S.editRecipe(doc, item.id, { yields: '', ingredients: 'twaróg', steps: '' }, min(10));
+  assert.equal(S.readsPhotos(item), false);
+  const text = S.addText(doc, 'Zupa\n\n2 marchewki\n1 l wody\n\nUgotować.', min(11), rnd).item;
+  S.addPhoto(doc, text.id, 'z1-aaaaaa', min(12));
+  assert.equal(S.readsPhotos(text), false);
+});
