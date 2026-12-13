@@ -58,7 +58,7 @@ const pl = {
   syncErr_bad: 'Synchronizacja się nie udała. Plik w repozytorium może być uszkodzony.',
 
   // list
-  newRecipe: 'Wpisz własny przepis',
+  newRecipe: 'Nowy przepis: wpisz go albo dodaj zdjęcie',
   search: 'Szukaj albo wklej link',
   clear: 'Wyczyść',
   add: 'Dodaj',
@@ -80,7 +80,7 @@ const pl = {
   triedShort: 'wypróbowany',
   emptyTitle: 'Nie ma jeszcze przepisów.',
   emptyBody: (link) =>
-    `Udostępnij stronę z przepisem z innej aplikacji albo wklej link w pole powyżej. Aplikacja zapisze adres, a GitHub wyciągnie ze strony porcje, składniki i kroki. Tak samo możesz wkleić albo udostępnić sam tekst przepisu, np. z wiadomości. Przepis bez strony wpiszesz przyciskiem +. Sposoby dodawania i połączenie z GitHubem są w ${link('ustawieniach')}.`,
+    `Udostępnij stronę z przepisem z innej aplikacji albo wklej link w pole powyżej. Aplikacja zapisze adres, a GitHub wyciągnie ze strony porcje, składniki i kroki. Tak samo możesz wkleić albo udostępnić sam tekst przepisu, np. z wiadomości. Przepis bez strony, np. z książki, wpiszesz albo sfotografujesz przyciskiem +. Sposoby dodawania i połączenie z GitHubem są w ${link('ustawieniach')}.`,
 
   // one recipe
   pageRecipeHidden: 'Przepis ze strony jest ukryty.',
@@ -219,7 +219,8 @@ const pl = {
   // own photos
   addPhoto: 'Dodaj zdjęcie',
   fillInOrPhoto: (fill, photo) => `${fill('Wpisz go')} albo ${photo('dodaj zdjęcie')}.`,
-  photoInsteadOfTyping: 'Zamiast przepisywać, możesz dodać zdjęcie przepisu, np. strony z książki.',
+  photoOfRecipe: 'Dodaj zdjęcie przepisu',
+  photoInsteadOfTyping: 'Np. strony z książki albo kartki. Nie trzeba wtedy przepisywać.',
   addingPhotos: (n) => (n > 1 ? `Dodaję zdjęcia (${n})…` : 'Dodaję zdjęcie…'),
   photosAdded: (n) => (n > 1 ? `Dodano zdjęcia: ${n}.` : 'Dodano zdjęcie.'),
   photosUnread: (n, some) =>
@@ -290,7 +291,7 @@ const en = {
   syncErr_bad: 'Sync failed. The file in the repository may be damaged.',
 
   // list
-  newRecipe: 'Add your own recipe',
+  newRecipe: 'New recipe: type it in or add a photo',
   search: 'Search or paste a link',
   clear: 'Clear',
   add: 'Add',
@@ -312,7 +313,7 @@ const en = {
   triedShort: 'tried',
   emptyTitle: 'No recipes yet.',
   emptyBody: (link) =>
-    `Share a recipe page from another app or paste a link into the field above. The app saves the address, and GitHub extracts the servings, ingredients and steps from the page. You can paste or share the text of a recipe in the same way, e.g. from a message. A recipe without a page can be entered with the + button. Ways of adding recipes and the connection to GitHub are in ${link('settings')}.`,
+    `Share a recipe page from another app or paste a link into the field above. The app saves the address, and GitHub extracts the servings, ingredients and steps from the page. You can paste or share the text of a recipe in the same way, e.g. from a message. A recipe without a page, e.g. from a cookbook, can be typed in or photographed with the + button. Ways of adding recipes and the connection to GitHub are in ${link('settings')}.`,
 
   // one recipe
   pageRecipeHidden: 'The recipe from the page is hidden.',
@@ -451,7 +452,8 @@ const en = {
   // own photos
   addPhoto: 'Add photo',
   fillInOrPhoto: (fill, photo) => `${fill('Enter it')} or ${photo('add a photo')}.`,
-  photoInsteadOfTyping: 'Instead of typing, you can add a photo of the recipe, e.g. of a cookbook page.',
+  photoOfRecipe: 'Add a photo of the recipe',
+  photoInsteadOfTyping: 'E.g. a cookbook page or a recipe card, instead of typing it in.',
   addingPhotos: (n) => (n > 1 ? `Adding ${n} photos…` : 'Adding the photo…'),
   photosAdded: (n) => (n > 1 ? `${n} photos added.` : 'Photo added.'),
   photosUnread: (n, some) => (n > 1 ? `${n} files could not be read.` : some ? 'One file could not be read.' : 'The photo could not be read.'),

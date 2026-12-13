@@ -840,8 +840,10 @@ function renderSheet() {
   if (!sheet.open) {
     sheet.showModal();
     const field = ui.editFocus && sheet.querySelector(`#f-${ui.editFocus}`);
-    if (ui.editNew) sheet.querySelector('#r-title')?.focus();
-    else if (field) {
+    if (ui.editNew) {
+      // On a phone the keyboard would cover the form, the photo button too.
+      if (matchMedia('(pointer: fine)').matches) sheet.querySelector('#r-title')?.focus();
+    } else if (field) {
       field.focus();
       field.setSelectionRange?.(field.value.length, field.value.length);
     } else if (ui.editIntro) sheet.querySelector('#f-tags')?.focus();
@@ -892,14 +894,10 @@ function recipeForm(item) {
       <h2>${t('recipe')}</h2>
       <button type="button" class="icon-btn small" data-action="sheet-close" aria-label="${t('close')}">${ICON.close}</button>
     </div>
+    ${item.url || item.sourceText ? '' : `<div id="sheet-photos" class="sheet-photos">${sheetPhotos(item)}</div>`}
     <p class="field-note">${t('formHelp')}</p>
     ${item.url ? '' : `<label for="r-title">${t('title')}</label>
     <input id="r-title" name="title" type="text" value="${esc(item.title)}">`}
-    ${item.url || item.sourceText ? '' : `<div class="sheet-photos">
-      <span id="sheet-photos" class="photo-row">${sheetPhotos(item)}</span>
-      ${photoInput('btn file-btn')(`${ICON.camera} ${t('addPhoto')}`)}
-    </div>
-    <p class="field-note">${t('photoInsteadOfTyping')}</p>`}
     <label for="r-yields">${t('servings')}</label>
     <input id="r-yields" name="yields" type="text" value="${esc(f.yields)}" placeholder="${esc(t('servingsExample'))}">
     <label for="r-ingredients">${t('ingredients')}</label>
@@ -913,7 +911,16 @@ function recipeForm(item) {
   </form>`;
 }
 
-const sheetPhotos = (item) => (item.photos ?? []).map((id) => photoImg(id, 'mini', 'mini')).join('');
+// The photos of a recipe without a page, at the top of its form: a large
+// button while there are none (a photo of a cookbook page can be the whole
+// recipe), then the photos and a small button.
+function sheetPhotos(item) {
+  const photos = item.photos ?? [];
+  if (!photos.length) {
+    return photoInput('photo-tile')(`${ICON.camera}<span><strong>${t('photoOfRecipe')}</strong><span class="hint">${t('photoInsteadOfTyping')}</span></span>`);
+  }
+  return `${photos.map((id) => photoImg(id, 'mini', 'mini')).join('')}${photoInput('btn file-btn')(`${ICON.camera} ${t('addPhoto')}`)}`;
+}
 
 // The photos in the open recipe form, after some were added.
 function refreshSheetPhotos() {
