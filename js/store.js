@@ -10,6 +10,11 @@
 //   status ('todo' | 'done' = tried), addedAt, updatedAt, doneAt (ms or null),
 //   recipe (optional): the recipe as corrected by hand; shown instead of
 //     meta.recipe,
+//   photos (optional): ids of the user's own photos, the main one first.
+//     The pictures are <person>/przepisy-zdjecia/<id>.jpg in the repository
+//     (js/sync.js) and in IndexedDB on each device (js/photos.js). Copies
+//     merge as a union; a deleted photo leaves a tombstone under its id,
+//     like a deleted recipe.
 //   meta (optional, filled in by the GitHub Action in the data repository,
 //   .github/scripts/przepisy_recipes.py in gchrupala/app-data):
 //     { fetchedAt, title, description, site, author, image, lang, via,
@@ -26,6 +31,7 @@ export const STATUSES = ['todo', 'done'];
 const MAX_TAGS = 20;
 const MAX_TEXT = 2000;
 const MAX_LINES = 120;
+export const MAX_PHOTOS = 30;
 
 export const emptyDoc = () => ({ przepisy: DOC_VERSION, items: [], tombstones: {} });
 
@@ -229,6 +235,63 @@ export function editRecipe(doc, id, form, now) {
   return updateItem(doc, id, { recipe: same ? null : (typed ?? { ingredients: [], steps: [] }) }, now);
 }
 
+// ---------- own photos ----------
+
+const PHOTO_ID = /^[a-z0-9]{1,12}-[a-z0-9]{1,12}$/;
+
+// Photo ids from JSON: valid and without repeats, in order.
+export function parsePhotos(x) {
+  if (!Array.isArray(x)) return [];
+  return [...new Set(x.filter((p) => typeof p === 'string' && PHOTO_ID.test(p)))].slice(0, MAX_PHOTOS);
+}
+
+// The photos of both copies: the order of the first, then the others.
+const unionPhotos = (first, second) => parsePhotos([...(first ?? []), ...(second ?? [])]);
+
+// Adds a photo (a new id from newId) at the end. Returns the item, or null
+// when there is no such recipe or it has as many photos as it may.
+export function addPhoto(doc, id, photoId, now) {
+  const item = doc.items.find((i) => i.id === id);
+  const photos = item?.photos ?? [];
+  if (!item || photos.length >= MAX_PHOTOS || !PHOTO_ID.test(photoId)) return null;
+  return updateItem(doc, id, { photos: [...photos, photoId] }, now);
+}
+
+// Deletes a photo of a recipe and leaves a tombstone, so it goes from the
+// other devices and the repository too.
+export function removePhoto(doc, id, photoId, now) {
+  const item = doc.items.find((i) => i.id === id);
+  if (!item?.photos?.includes(photoId)) return null;
+  doc.tombstones[photoId] = now;
+  return updateItem(doc, id, { photos: item.photos.filter((p) => p !== photoId) }, now);
+}
+
+// Makes a photo the main one: first, shown in the list.
+export function setMainPhoto(doc, id, photoId, now) {
+  const item = doc.items.find((i) => i.id === id);
+  if (!item?.photos?.includes(photoId)) return null;
+  return updateItem(doc, id, { photos: [photoId, ...item.photos.filter((p) => p !== photoId)] }, now);
+}
+
+// The ids of all photos in the recipes.
+export const photoIds = (doc) => new Set(doc.items.flatMap((i) => i.photos ?? []));
+
+// A deleted photo is kept for a minute, so that "Cofnij" can bring it back.
+export const PHOTO_GRACE = 60000;
+
+// Whether a photo can go for good: in no recipe, and deleted (by itself or
+// with its recipe, itemId) more than PHOTO_GRACE ago. A photo that is merely
+// missing from the recipes stays: a device may not have sent its data yet.
+export function photoGone(doc, photoId, itemId, now, referenced = photoIds(doc)) {
+  if (referenced.has(photoId)) return false;
+  const at = doc.tombstones[photoId] ?? (itemId ? doc.tombstones[itemId] : undefined);
+  return at !== undefined && at <= now - PHOTO_GRACE;
+}
+
+// The number of deletions older than PHOTO_GRACE. While it stays the same,
+// there is nothing new to delete in the repository.
+export const settledDeletions = (doc, now) => Object.values(doc.tombstones).filter((at) => at <= now - PHOTO_GRACE).length;
+
 // ---------- titles for display ----------
 
 export const titleOf = (item) => item.title || item.meta?.title || (item.url ? prettyUrl(item.url) : 'Bez tytułu');
@@ -307,7 +370,7 @@ export function addManual(doc, { title = '', note = '', tags = [], recipe = null
 // A recipe without a page and with nothing typed in yet (a new one that
 // was closed at once).
 export const isBlank = (item) =>
-  !item.url && !item.title && !item.note && !item.tags.length && !(item.recipe && parseRecipe(item.recipe));
+  !item.url && !item.title && !item.note && !item.tags.length && !item.photos?.length && !(item.recipe && parseRecipe(item.recipe));
 
 // Changes the fields in patch that differ; stamps updatedAt when anything
 // changed. patch.recipe = null removes the correction. Returns the item or
@@ -331,6 +394,11 @@ export function updateItem(doc, id, patch, now) {
     if (r) next.recipe = r;
     else delete next.recipe;
   }
+  if ('photos' in patch) {
+    const photos = parsePhotos(patch.photos);
+    if (photos.length) next.photos = photos;
+    else delete next.photos;
+  }
   if (stableJson(next) === stableJson(item)) return item;
   if (next.url !== item.url) delete next.meta; // the Action fetches the new page
   next.updatedAt = Math.max(now, item.updatedAt + 1);
@@ -345,17 +413,20 @@ export const toggleDone = (doc, id, now) => {
 };
 
 // Deletes a recipe and leaves a tombstone, so other devices delete it too.
+// Its photos get tombstones as well.
 export function deleteItem(doc, id, now) {
   const i = doc.items.findIndex((x) => x.id === id);
   if (i < 0) return null;
   const [item] = doc.items.splice(i, 1);
   doc.tombstones[id] = now;
+  for (const p of item.photos ?? []) doc.tombstones[p] = now;
   return item;
 }
 
 // Undoes deleteItem (right after it, on the same device).
 export function restoreItem(doc, item) {
   delete doc.tombstones[item.id];
+  for (const p of item.photos ?? []) delete doc.tombstones[p];
   if (!doc.items.some((i) => i.id === item.id)) doc.items.push(item);
 }
 
@@ -463,6 +534,8 @@ function parseItem(x) {
   };
   // An empty correction (no lines at all) is kept: it hides the page recipe.
   if (isObj(x.recipe)) item.recipe = parseRecipe(x.recipe) ?? { ingredients: [], steps: [] };
+  const photos = parsePhotos(x.photos);
+  if (photos.length) item.photos = photos;
   const meta = parseMeta(x.meta);
   if (meta) item.meta = meta;
   return item;
@@ -482,10 +555,18 @@ export function parseDoc(raw) {
     const item = parseItem(x);
     if (item && !seen.has(item.id) && !(item.id in tombstones)) {
       seen.add(item.id);
-      items.push(item);
+      items.push(withoutDeletedPhotos(item, tombstones));
     }
   }
   return { przepisy: DOC_VERSION, items, tombstones };
+}
+
+// The item without the photos that have tombstones.
+function withoutDeletedPhotos(item, tombstones) {
+  if (!item.photos?.some((p) => p in tombstones)) return item;
+  const out = { ...item, photos: item.photos.filter((p) => !(p in tombstones)) };
+  if (!out.photos.length) delete out.photos;
+  return out;
 }
 
 export function loadDoc(storage) {
@@ -510,7 +591,9 @@ export function saveDoc(storage, doc) {
 
 // The newer of two versions of a recipe. Fields (the correction included)
 // go by updatedAt; the page data (meta) go by fetchedAt, because the
-// Action changes them without touching updatedAt.
+// Action changes them without touching updatedAt. Photos are those of both,
+// in the order of the newer: a photo added on one device is not lost to an
+// edit on another, and deleted ones go by their tombstones (mergeDocs).
 function mergeItem(a, b) {
   let base;
   if (a.updatedAt !== b.updatedAt) base = a.updatedAt > b.updatedAt ? a : b;
@@ -523,6 +606,8 @@ function mergeItem(a, b) {
   const out = { ...base, addedAt: Math.min(a.addedAt, b.addedAt) };
   if (meta) out.meta = meta;
   else delete out.meta;
+  const photos = unionPhotos(base.photos, (base === a ? b : a).photos);
+  if (photos.length) out.photos = photos;
   return out;
 }
 
@@ -550,6 +635,9 @@ function dedupe(items, tombstones) {
     const meta = (first.meta?.fetchedAt ?? -1) >= (item.meta?.fetchedAt ?? -1) ? first.meta : item.meta;
     if (meta) merged.meta = meta;
     else delete merged.meta;
+    const photos = unionPhotos(newer.photos, (newer === item ? first : item).photos);
+    if (photos.length) merged.photos = photos;
+    else delete merged.photos;
     byKey.set(key, merged);
     tombstones[item.id] = Math.max(tombstones[item.id] ?? 0, item.updatedAt);
   }
@@ -569,7 +657,9 @@ export function mergeDocs(local, remote) {
     const other = byId.get(item.id);
     byId.set(item.id, other ? mergeItem(other, item) : item);
   }
-  const items = dedupe([...byId.values()], tombstones).sort((x, y) => x.addedAt - y.addedAt || (x.id < y.id ? -1 : 1));
+  const items = dedupe([...byId.values()], tombstones)
+    .map((i) => withoutDeletedPhotos(i, tombstones))
+    .sort((x, y) => x.addedAt - y.addedAt || (x.id < y.id ? -1 : 1));
   return { przepisy: DOC_VERSION, items, tombstones };
 }
 

@@ -320,3 +320,119 @@ test('parseDoc keeps recipes without a page but not items without an address fie
   const doc = S.parseDoc({ items: [{ id: 'a', url: '' }, { id: 'b' }, { id: 'c', url: null }], tombstones: {} });
   assert.deepEqual(doc.items.map((i) => i.id), ['a']);
 });
+
+test('own photos: adding, the main one, deleting with a tombstone', () => {
+  const doc = S.emptyDoc();
+  const item = S.addManual(doc, {}, min(0), rnd);
+  assert.equal(S.addPhoto(doc, item.id, 'bad id', min(1)), null);
+  S.addPhoto(doc, item.id, 'p1-aaaaaa', min(1));
+  S.addPhoto(doc, item.id, 'p2-bbbbbb', min(2));
+  S.addPhoto(doc, item.id, 'p1-aaaaaa', min(3)); // already there
+  assert.deepEqual(item.photos, ['p1-aaaaaa', 'p2-bbbbbb']);
+  assert.equal(item.updatedAt, min(2));
+  assert.equal(S.isBlank(item), false); // a recipe that is only a photo stays
+
+  S.setMainPhoto(doc, item.id, 'p2-bbbbbb', min(4));
+  assert.deepEqual(item.photos, ['p2-bbbbbb', 'p1-aaaaaa']);
+
+  S.removePhoto(doc, item.id, 'p2-bbbbbb', min(5));
+  assert.deepEqual(item.photos, ['p1-aaaaaa']);
+  assert.equal(doc.tombstones['p2-bbbbbb'], min(5));
+  assert.equal(S.removePhoto(doc, item.id, 'p2-bbbbbb', min(6)), null);
+  S.removePhoto(doc, item.id, 'p1-aaaaaa', min(6));
+  assert.equal('photos' in item, false);
+  assert.equal(S.isBlank(item), true);
+
+  // A recipe deleted with its photos, and brought back.
+  S.addPhoto(doc, item.id, 'p3-cccccc', min(7));
+  const gone = S.deleteItem(doc, item.id, min(8));
+  assert.equal(doc.tombstones['p3-cccccc'], min(8));
+  S.restoreItem(doc, gone);
+  assert.equal('p3-cccccc' in doc.tombstones, false);
+  assert.deepEqual(S.photoIds(doc), new Set(['p3-cccccc']));
+
+  // At most MAX_PHOTOS.
+  for (let i = 0; i < S.MAX_PHOTOS; i++) S.addPhoto(doc, item.id, `x${i}-aaaaaa`, min(9));
+  assert.equal(item.photos.length, S.MAX_PHOTOS);
+  assert.equal(S.addPhoto(doc, item.id, 'y-aaaaaa', min(10)), null);
+});
+
+test('parseDoc keeps valid photo ids, without repeats and without deleted ones', () => {
+  const doc = S.parseDoc({
+    items: [{ id: 'a', url: '', photos: ['p1-aaaaaa', 'p1-aaaaaa', '../x', 7, 'p2-bbbbbb', 'p3-cccccc'] }, { id: 'b', url: '', photos: 'p1-aaaaaa' }],
+    tombstones: { 'p2-bbbbbb': 5 },
+  });
+  assert.deepEqual(doc.items[0].photos, ['p1-aaaaaa', 'p3-cccccc']);
+  assert.equal('photos' in doc.items[1], false);
+});
+
+test('photos from two devices: both kept, deletions stay, nothing lost to an older app', () => {
+  const phone = S.emptyDoc();
+  const item = S.addManual(phone, { title: 'Sernik' }, min(0), rnd);
+  S.addPhoto(phone, item.id, 'p1-aaaaaa', min(1));
+  const laptop = S.mergeDocs(S.emptyDoc(), phone);
+
+  // Added on both at once: the union, in the order of the newer edit.
+  S.addPhoto(phone, item.id, 'p2-bbbbbb', min(2));
+  S.addPhoto(laptop, item.id, 'p3-cccccc', min(3));
+  const m1 = S.mergeDocs(phone, laptop);
+  assert.equal(S.stableJson(m1), S.stableJson(S.mergeDocs(laptop, phone)));
+  assert.deepEqual(m1.items[0].photos, ['p1-aaaaaa', 'p3-cccccc', 'p2-bbbbbb']);
+
+  // Deleted on one, while the other edits the recipe: it stays deleted.
+  const a = S.mergeDocs(m1, null);
+  const b = S.mergeDocs(m1, null);
+  S.removePhoto(a, item.id, 'p3-cccccc', min(4));
+  S.updateItem(b, item.id, { note: 'Pyszny' }, min(5));
+  const m2 = S.mergeDocs(b, a);
+  assert.equal(S.stableJson(m2), S.stableJson(S.mergeDocs(a, b)));
+  assert.deepEqual(m2.items[0].photos, ['p1-aaaaaa', 'p2-bbbbbb']);
+  assert.equal(m2.items[0].note, 'Pyszny');
+
+  // An older version of the app drops the field; the photos come back.
+  const old = JSON.parse(JSON.stringify(m2));
+  delete old.items[0].photos;
+  old.items[0].updatedAt = min(6);
+  assert.deepEqual(S.mergeDocs(m2, old).items[0].photos, ['p1-aaaaaa', 'p2-bbbbbb']);
+
+  // A deleted recipe takes its photos along, also in the merged copy.
+  S.deleteItem(a, item.id, min(7));
+  const m3 = S.mergeDocs(m2, a);
+  assert.equal(m3.items.length, 0);
+  assert.equal(m3.tombstones['p1-aaaaaa'], min(7));
+});
+
+test('the same address saved on two devices keeps the photos of both', () => {
+  const phone = S.emptyDoc();
+  const laptop = S.emptyDoc();
+  const p = S.addItem(phone, { url: 'https://example.com/a' }, min(0), rnd).item;
+  const l = S.addItem(laptop, { url: 'https://example.com/a' }, min(1), rnd).item;
+  S.addPhoto(phone, p.id, 'p1-aaaaaa', min(2));
+  S.addPhoto(laptop, l.id, 'p2-bbbbbb', min(3));
+  const m = S.mergeDocs(phone, laptop);
+  assert.equal(m.items.length, 1);
+  assert.equal(m.items[0].id, p.id);
+  assert.deepEqual(m.items[0].photos, ['p2-bbbbbb', 'p1-aaaaaa']);
+});
+
+test('photos go for good only when deleted a while ago and in no recipe', () => {
+  const doc = S.emptyDoc();
+  const item = S.addManual(doc, { title: 'Pierogi' }, min(0), rnd);
+  S.addPhoto(doc, item.id, 'p1-aaaaaa', min(0));
+  S.addPhoto(doc, item.id, 'p2-bbbbbb', min(0));
+  S.removePhoto(doc, item.id, 'p1-aaaaaa', min(1));
+  const now = min(1) + S.PHOTO_GRACE;
+  assert.equal(S.photoGone(doc, 'p1-aaaaaa', item.id, now - 1), false); // "Cofnij" may still bring it back
+  assert.equal(S.photoGone(doc, 'p1-aaaaaa', item.id, now), true);
+  assert.equal(S.photoGone(doc, 'p2-bbbbbb', item.id, now), false); // still in the recipe
+  assert.equal(S.photoGone(doc, 'p9-zzzzzz', '', now), false); // not known: maybe not synced yet
+  assert.equal(S.settledDeletions(doc, now - 1), 0);
+  assert.equal(S.settledDeletions(doc, now), 1);
+
+  // A recipe deleted by a version of the app without photos: its photos go too.
+  const other = S.addManual(doc, { title: 'Bigos' }, min(2), rnd);
+  S.addPhoto(doc, other.id, 'p3-cccccc', min(2));
+  doc.items = doc.items.filter((i) => i.id !== other.id);
+  doc.tombstones[other.id] = min(3);
+  assert.equal(S.photoGone(doc, 'p3-cccccc', other.id, min(3) + S.PHOTO_GRACE), true);
+});

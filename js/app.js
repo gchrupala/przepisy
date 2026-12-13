@@ -1,10 +1,11 @@
 // User interface: renders the views from the document in store.js and
 // handles input, recipes shared from other apps and sync.
 
+import * as P from './photos.js';
 import * as S from './store.js';
-import { gitHubRemote, parsePerson, parseRepo, syncOnce, syncPath } from './sync.js';
+import { gitHubPhotos, gitHubRemote, parsePerson, parseRepo, prunePhotos, syncOnce, syncPath, uploadPhotos } from './sync.js';
 
-const VERSION = '1';
+const VERSION = '2';
 
 const STATUS_TABS = [
   ['all', 'Wszystkie'],
@@ -24,6 +25,8 @@ const ICON = {
   out: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4"/></svg>',
   plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5A1.5 1.5 0 0 1 4.5 7H7l1.5-2.5h7L17 7h2.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-9Z"/><circle cx="12" cy="12.5" r="3.5"/></svg>',
+  next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>',
 };
 
 const storage = openStorage();
@@ -56,10 +59,12 @@ const ui = {
   syncConnecting: false,
   syncFrom: null, // the key of another app whose connection filled in the form
   importMsg: '',
+  viewer: null, // the photo shown full screen: { itemId, index, zoom, confirmDelete }
 };
 
 const app = document.getElementById('app');
 const sheet = document.getElementById('sheet');
+const viewer = document.getElementById('viewer');
 
 function openStorage() {
   try {
@@ -126,6 +131,7 @@ function loadSyncConfig() {
 }
 
 const remoteFor = (c) => gitHubRemote({ repo: c.repo, token: c.token, path: syncPath(c.person) });
+const photosFor = (c) => gitHubPhotos({ repo: c.repo, token: c.token, person: c.person });
 
 function saveSyncConfig() {
   try {
@@ -155,6 +161,9 @@ async function syncNow() {
   render();
   let result = { error: null };
   try {
+    const photos = photosFor(config);
+    // New photos first, so that other devices find the files the data name.
+    await uploadPhotos({ photos, local: localPhotos, doc });
     await syncOnce({
       remote: remoteFor(config),
       getLocal: () => doc,
@@ -164,7 +173,9 @@ async function syncNow() {
       },
       now: Date.now(),
     });
-    result = { lastSyncAt: Date.now(), error: null };
+    const photosSettled = await prunePhotos({ photos, local: localPhotos, doc, now: Date.now(), settled: config.photosSettled });
+    result = { lastSyncAt: Date.now(), error: null, photosSettled };
+    photoMissing.clear(); // they may have arrived meanwhile
   } catch (e) {
     // Being offline is not shown as an error; the next change, a return to
     // the app or getting back online tries again.
@@ -257,6 +268,161 @@ function factsOf(recipe) {
   return [S.yieldsLabel(recipe?.yields), S.timeLabel(recipe?.time)].filter(Boolean).join(' · ');
 }
 
+// ---------- own photos ----------
+//
+// Photos are rendered as <img data-photo="id" data-kind="full|mini"> and
+// get their picture after the render (showPhotos): from IndexedDB, or
+// downloaded from the repository when this device does not have it yet.
+
+const photoUrls = new Map(); // `${kind}:${id}` -> object URL
+const urlLoads = new Set(); // `${kind}:${id}` being loaded
+const downloads = new Map(); // id -> promise of the download
+const photoMissing = new Set(); // ids neither here nor in the repository (until the next sync)
+const MAX_DOWNLOADS = 2;
+let downloading = 0;
+const waiting = [];
+
+const photoKey = (id, kind) => `${kind}:${id}`;
+
+function photoImg(id, kind, cls) {
+  const src = photoUrls.get(photoKey(id, kind));
+  return `<img class="${cls}" data-photo="${esc(id)}" data-kind="${kind}"${src ? ` src="${src}"` : ''} alt="">`;
+}
+
+function showPhotos(root) {
+  for (const img of root.querySelectorAll('img[data-photo]:not([src])')) {
+    const { photo: id, kind } = img.dataset;
+    if (!photoMissing.has(id)) loadPhotoUrl(id, kind);
+  }
+}
+
+async function loadPhotoUrl(id, kind) {
+  const key = photoKey(id, kind);
+  if (urlLoads.has(key)) return;
+  urlLoads.add(key);
+  try {
+    let blob = await P.photoFile(id, kind).catch(() => undefined);
+    if (!blob && (await downloadPhoto(id))) blob = await P.photoFile(id, kind).catch(() => undefined);
+    if (!blob) return;
+    if (!photoUrls.has(key)) photoUrls.set(key, URL.createObjectURL(blob));
+    for (const img of document.querySelectorAll(`img[data-photo="${CSS.escape(id)}"][data-kind="${kind}"]`)) img.src = photoUrls.get(key);
+  } finally {
+    urlLoads.delete(key);
+  }
+}
+
+// Downloads a photo added on another device; true when it is here now.
+function downloadPhoto(id) {
+  if (!downloads.has(id)) {
+    const config = syncConfig;
+    const run = async () => {
+      if (!config) return false;
+      await downloadSlot();
+      try {
+        const full = await photosFor(config).get(id);
+        if (!full) return false;
+        const owner = doc.items.find((i) => i.photos?.includes(id));
+        await P.savePhoto({ id, item: owner?.id ?? '', at: Date.now(), uploaded: true, full, mini: await P.miniOf(full) });
+        return true;
+      } catch {
+        return false;
+      } finally {
+        downloadDone();
+      }
+    };
+    const p = run().then((ok) => {
+      downloads.delete(id);
+      if (!ok) {
+        photoMissing.add(id);
+        renderViewer();
+      }
+      return ok;
+    });
+    downloads.set(id, p);
+  }
+  return downloads.get(id);
+}
+
+function downloadSlot() {
+  if (downloading < MAX_DOWNLOADS) {
+    downloading += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => waiting.push(resolve));
+}
+
+function downloadDone() {
+  const next = waiting.shift();
+  if (next) next();
+  else downloading -= 1;
+}
+
+function forgetPhotoUrls(id) {
+  for (const kind of ['full', 'mini']) {
+    const url = photoUrls.get(photoKey(id, kind));
+    if (url) URL.revokeObjectURL(url);
+    photoUrls.delete(photoKey(id, kind));
+  }
+}
+
+// The photos on this device, for uploadPhotos and prunePhotos in sync.js.
+const localPhotos = {
+  list: () => P.listPhotos().catch(() => []),
+  async bytes(id) {
+    const blob = await P.photoFile(id);
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  },
+  markUploaded: (id) => P.markUploaded(id),
+  remove(id) {
+    forgetPhotoUrls(id);
+    return P.forgetPhoto(id);
+  },
+};
+
+// Pictures picked in the file dialog (camera or gallery) become photos of
+// a recipe, one by one.
+async function addPhotos(itemId, files) {
+  if (!files.length || !itemById(itemId)) return;
+  toast(files.length > 1 ? `Dodaję zdjęcia (${files.length})…` : 'Dodaję zdjęcie…');
+  navigator.storage?.persist?.().catch(() => {});
+  let added = 0;
+  let unread = 0;
+  let problem = '';
+  for (const file of files) {
+    let pictures;
+    try {
+      pictures = await P.preparePhoto(file);
+    } catch {
+      unread += 1;
+      continue;
+    }
+    const id = S.newId(Date.now());
+    try {
+      await P.savePhoto({ id, item: itemId, at: Date.now(), uploaded: false, ...pictures });
+    } catch {
+      problem = 'Przeglądarka nie pozwala zapisać zdjęć na tym urządzeniu.';
+      break;
+    }
+    if (!S.addPhoto(doc, itemId, id, Date.now())) {
+      P.forgetPhoto(id).catch(() => {});
+      if (itemById(itemId)) problem = `Przepis może mieć najwyżej ${S.MAX_PHOTOS} zdjęć.`;
+      break;
+    }
+    photoUrls.set(photoKey(id, 'full'), URL.createObjectURL(pictures.full));
+    photoUrls.set(photoKey(id, 'mini'), URL.createObjectURL(pictures.mini));
+    added += 1;
+    persist();
+    render();
+    refreshSheetPhotos();
+  }
+  const done = added > 1 ? `Dodano zdjęcia: ${added}.` : added ? 'Dodano zdjęcie.' : '';
+  const bad = !unread ? '' : unread > 1 ? `Nie udało się odczytać plików: ${unread}.` : added ? 'Jednego pliku nie udało się odczytać.' : 'Nie udało się odczytać zdjęcia.';
+  toast([done, bad, problem].filter(Boolean).join(' '));
+}
+
+const photoInput = (cls, label) =>
+  `<label class="${cls}">${label}<input type="file" accept="image/*" multiple data-action="add-photo" hidden></label>`;
+
 // ---------- views ----------
 
 function render() {
@@ -265,7 +431,9 @@ function render() {
   const recipe = ui.view === 'recipe' ? itemById(ui.recipeId) : null;
   document.title = ui.view === 'settings' ? 'Ustawienia — Przepisy' : recipe ? `${S.titleOf(recipe)} — Przepisy` : 'Przepisy';
   app.innerHTML = ui.view === 'settings' ? settingsView() : recipe ? recipeView(recipe) : listView();
+  showPhotos(app);
   renderSheet();
+  renderViewer();
   renderToast();
   restoreFocus(focus);
 }
@@ -373,15 +541,19 @@ function renderResults() {
   if (!actions || !box) return render();
   actions.innerHTML = searchActions();
   box.innerHTML = results();
+  showPhotos(box);
 }
 
 const imageTag = (item, cls) =>
   item.meta?.image ? `<img class="${cls}" src="${esc(item.meta.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '';
 
+// The picture in the list: the main own photo, else the one from the page.
+const thumbTag = (item) => (item.photos?.length ? photoImg(item.photos[0], 'mini', 'thumb-img') : imageTag(item, 'thumb-img'));
+
 // What the list says about a recipe that has none yet.
 function recipeState(item) {
   if (S.recipeOf(item)) return '';
-  if (!item.url) return 'bez treści';
+  if (!item.url) return item.photos?.length ? '' : 'bez treści';
   if (!item.meta) return 'czeka na przepis';
   return item.meta.error ? 'nie udało się pobrać' : 'bez przepisu';
 }
@@ -395,7 +567,7 @@ function itemView(item) {
     : '';
   return `<li class="item${done ? ' done' : ''}" data-id="${esc(item.id)}">
     <button type="button" class="item-open" data-action="open">
-      <span class="thumb">${imageTag(item, 'thumb-img')}${ICON.pot}</span>
+      <span class="thumb">${thumbTag(item)}${ICON.pot}</span>
       <span class="item-body">
         <span class="item-title">${esc(S.titleOf(item))}</span>
         <span class="item-info">${info}</span>
@@ -421,7 +593,11 @@ function recipeNotice(item) {
     return '<p class="notice">Przepis ze strony jest ukryty. <button type="button" class="link" data-action="recipe-reset">Pokaż go znowu</button></p>';
   }
   if (recipe) return '';
-  if (!item.url) return '<p class="notice">Ten przepis jest jeszcze pusty. <button type="button" class="link" data-action="edit-recipe">Wpisz go</button></p>';
+  if (!item.url) {
+    return item.photos?.length
+      ? ''
+      : `<p class="notice">Ten przepis jest jeszcze pusty. <button type="button" class="link" data-action="edit-recipe">Wpisz go</button> albo ${photoInput('link', 'dodaj zdjęcie')}.</p>`;
+  }
   if (!meta) {
     return syncConfig
       ? '<p class="notice">Przepis pojawi się za minutę lub dwie, gdy GitHub pobierze stronę.</p>'
@@ -464,6 +640,20 @@ const SOURCE_NOTE = {
   own: 'Przepis wpisany ręcznie.',
 };
 
+// The own photos at the top of a recipe, to swipe through and open; the
+// picture from the page when there are none.
+function gallery(item) {
+  const photos = item.photos ?? [];
+  if (!photos.length) return imageTag(item, 'hero');
+  const slides = photos
+    .map(
+      (id, i) =>
+        `<button type="button" class="photo" data-action="photo" data-index="${i}" aria-label="Zdjęcie ${i + 1} z ${photos.length}">${photoImg(id, 'full', 'photo-img')}${ICON.pot}</button>`,
+    )
+    .join('');
+  return `<div class="gallery${photos.length > 1 ? ' many' : ''}">${slides}</div>`;
+}
+
 function recipeView(item) {
   const recipe = S.recipeOf(item);
   const done = item.status === 'done';
@@ -478,7 +668,7 @@ function recipeView(item) {
   const steps = recipe?.steps.length ? `<section class="part"><h2>Przygotowanie</h2>${checklist(item.id, 's', recipe.steps)}</section>` : '';
   const hasContent = recipe && (recipe.ingredients.length || recipe.steps.length || recipe.yields);
   const wake =
-    'wakeLock' in navigator && hasContent
+    'wakeLock' in navigator && (hasContent || item.photos?.length)
       ? `<button class="btn${ui.wake ? ' on' : ''}" type="button" data-action="wake" aria-pressed="${Boolean(ui.wake)}">${ICON.sun} Nie wygaszaj ekranu</button>`
       : '';
   const source = SOURCE_NOTE[item.url ? S.recipeSource(item) : recipe && 'own'];
@@ -491,7 +681,7 @@ function recipeView(item) {
     </header>
     ${notices()}
     <article class="recipe" data-id="${esc(item.id)}">
-      ${imageTag(item, 'hero')}
+      ${gallery(item)}
       <h1 class="recipe-title">${esc(S.titleOf(item))}</h1>
       <p class="recipe-source">${origin}</p>
       ${facts ? `<p class="recipe-facts">${esc(facts)}</p>` : ''}
@@ -503,6 +693,7 @@ function recipeView(item) {
       <div class="row recipe-actions">
         <button class="btn${done ? ' on' : ''}" type="button" data-action="toggle" aria-pressed="${done}">${ICON.check} Wypróbowany</button>
         <button class="btn" type="button" data-action="edit-recipe">${hasContent ? 'Popraw przepis' : 'Wpisz przepis'}</button>
+        ${photoInput('btn file-btn', `${ICON.camera} Dodaj zdjęcie`)}
         ${wake}
       </div>
       ${source ? `<p class="field-note">${source}</p>` : ''}
@@ -562,6 +753,7 @@ function renderSheet() {
     else if (ui.editIntro) sheet.querySelector('#f-tags')?.focus();
     else sheet.querySelector('.sheet-head button')?.focus();
   }
+  showPhotos(sheet);
 }
 
 function itemForm(item) {
@@ -608,7 +800,12 @@ function recipeForm(item) {
     </div>
     <p class="field-note">Jeden składnik albo krok w wierszu. Wiersz zaczynający się od # to nagłówek części, np. „# Ciasto”.</p>
     ${item.url ? '' : `<label for="r-title">Tytuł</label>
-    <input id="r-title" name="title" type="text" value="${esc(item.title)}">`}
+    <input id="r-title" name="title" type="text" value="${esc(item.title)}">
+    <div class="sheet-photos">
+      <span id="sheet-photos" class="photo-row">${sheetPhotos(item)}</span>
+      ${photoInput('btn file-btn', `${ICON.camera} Dodaj zdjęcie`)}
+    </div>
+    <p class="field-note">Zamiast przepisywać, możesz dodać zdjęcie przepisu, np. strony z książki.</p>`}
     <label for="r-yields">Dla ilu osób</label>
     <input id="r-yields" name="yields" type="text" value="${esc(f.yields)}" placeholder="np. 4 albo „około 20 pierogów”">
     <label for="r-ingredients">Składniki</label>
@@ -620,6 +817,17 @@ function recipeForm(item) {
       <button type="submit" class="btn primary">Gotowe</button>
     </div>
   </form>`;
+}
+
+const sheetPhotos = (item) => (item.photos ?? []).map((id) => photoImg(id, 'mini', 'mini')).join('');
+
+// The photos in the open recipe form, after some were added.
+function refreshSheetPhotos() {
+  const box = sheet.querySelector('#sheet-photos');
+  const item = ui.editId && itemById(ui.editId);
+  if (!box || !item) return;
+  box.innerHTML = sheetPhotos(item);
+  showPhotos(box);
 }
 
 function openEdit(id, mode = 'item', intro = '', isNew = false) {
@@ -685,6 +893,95 @@ function closeSheet() {
   render();
 }
 
+// ---------- a photo full screen ----------
+
+function viewerKey() {
+  const v = ui.viewer;
+  const item = v && itemById(v.itemId);
+  if (!item?.photos?.length) return '';
+  const id = item.photos[Math.min(v.index, item.photos.length - 1)];
+  return [item.id, v.index, v.zoom, v.confirmDelete, item.photos.join(','), photoMissing.has(id)].join('|');
+}
+
+function renderViewer() {
+  const key = viewerKey();
+  if (!key) {
+    ui.viewer = null;
+    viewer.dataset.key = '';
+    if (!viewer.open) return;
+    viewer.close();
+    viewer.innerHTML = '';
+    renderToast();
+    return;
+  }
+  if (viewer.open && viewer.dataset.key === key) return; // keep the place in a zoomed photo
+  viewer.dataset.key = key;
+  const v = ui.viewer;
+  const photos = itemById(v.itemId).photos;
+  v.index = Math.min(v.index, photos.length - 1);
+  const id = photos[v.index];
+  const many = photos.length > 1;
+  const missing = syncConfig
+    ? 'Tego zdjęcia nie ma jeszcze na tym urządzeniu. Pojawi się po synchronizacji urządzenia, na którym je dodano.'
+    : 'Tego zdjęcia nie ma na tym urządzeniu. Inne urządzenia przekazują zdjęcia przez synchronizację z GitHubem.';
+  viewer.innerHTML = `<div class="viewer-bar">
+      <button class="icon-btn" type="button" data-action="viewer-close" aria-label="Zamknij" title="Zamknij">${ICON.close}</button>
+      <span class="viewer-count">${many ? `${v.index + 1} / ${photos.length}` : ''}</span>
+      ${v.index > 0 ? '<button class="btn small" type="button" data-action="photo-main">Ustaw jako główne</button>' : ''}
+      <button class="btn small${v.confirmDelete ? ' danger' : ''}" type="button" data-action="photo-delete">${v.confirmDelete ? 'Na pewno usunąć?' : 'Usuń'}</button>
+    </div>
+    <div class="viewer-body${v.zoom ? ' zoom' : ''}" data-action="viewer-zoom">
+      ${photoMissing.has(id) ? `<p class="viewer-missing">${missing}</p>` : photoImg(id, 'full', 'viewer-img')}
+    </div>
+    ${many ? `<button class="icon-btn viewer-prev" type="button" data-action="viewer-step" data-value="-1" aria-label="Poprzednie">${ICON.back}</button>
+    <button class="icon-btn viewer-next" type="button" data-action="viewer-step" data-value="1" aria-label="Następne">${ICON.next}</button>` : ''}`;
+  if (!viewer.open) {
+    viewer.showModal();
+    renderToast();
+  }
+  showPhotos(viewer);
+}
+
+function openViewer(itemId, index) {
+  ui.viewer = { itemId, index, zoom: false, confirmDelete: false };
+  pushNav('photo');
+  renderViewer();
+}
+
+function closeViewer() {
+  if (!ui.viewer) return;
+  if (history.state?.screen === 'photo') history.back();
+  else {
+    ui.viewer = null;
+    renderViewer();
+  }
+}
+
+function stepViewer(by) {
+  const n = itemById(ui.viewer?.itemId)?.photos?.length ?? 0;
+  if (n < 2) return;
+  Object.assign(ui.viewer, { index: (ui.viewer.index + by + n) % n, zoom: false, confirmDelete: false });
+  renderViewer();
+}
+
+// A tap zooms in on the place tapped (to read a photographed page), and
+// out again.
+function toggleZoom(e) {
+  const body = viewer.querySelector('.viewer-body');
+  const img = body?.querySelector('img[src]');
+  if (!img) return;
+  const r = img.getBoundingClientRect();
+  const fx = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  const fy = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+  ui.viewer.zoom = !ui.viewer.zoom;
+  body.classList.toggle('zoom', ui.viewer.zoom);
+  viewer.dataset.key = viewerKey();
+  if (ui.viewer.zoom) {
+    body.scrollLeft = fx * img.offsetWidth - body.clientWidth / 2;
+    body.scrollTop = fy * img.offsetHeight - body.clientHeight / 2;
+  }
+}
+
 // ---------- settings ----------
 
 function settingsView() {
@@ -723,6 +1020,7 @@ function settingsView() {
     <section>
       <h2>Kopia danych</h2>
       <p>Przepisów: ${total}. Kopia to plik JSON; wczytanie dołącza jego przepisy do obecnych.</p>
+      <p class="field-note">Własnych zdjęć w kopii nie ma. Są na urządzeniu, na którym je dodano, a po połączeniu z GitHubem także w repozytorium, w folderze <code>&lt;imię&gt;/przepisy-zdjecia</code>.</p>
       <div class="row">
         <button class="btn" type="button" data-action="export">Pobierz kopię</button>
         <label class="btn file-btn">Wczytaj kopię<input type="file" accept="application/json,.json" data-action="import" hidden></label>
@@ -769,7 +1067,7 @@ function syncSection() {
     ? `<p class="field-note">Formularz wypełniono danymi połączenia z ${SYNC_FROM[ui.syncFrom]} na tym urządzeniu.</p>`
     : '';
   return `<section>${head}
-    <p class="field-note">Przepisy trafiają do pliku <code>&lt;imię&gt;/przepisy.json</code> w prywatnym repozytorium, tak jak w Doczytaniach i Myo. Każde urządzenie połączone z tym samym repozytorium i imieniem ma te same przepisy. Bez połączenia aplikacja działa, ale nie wyciąga przepisów ze stron.</p>
+    <p class="field-note">Przepisy trafiają do pliku <code>&lt;imię&gt;/przepisy.json</code> w prywatnym repozytorium, tak jak w Doczytaniach i Myo, a własne zdjęcia do folderu <code>&lt;imię&gt;/przepisy-zdjecia</code>. Każde urządzenie połączone z tym samym repozytorium i imieniem ma te same przepisy. Bez połączenia aplikacja działa, ale nie wyciąga przepisów ze stron.</p>
     <ol>
       <li>Prywatne repozytorium, np. <code>app-data</code>: <a href="https://github.com/new?name=app-data&amp;visibility=private" target="_blank" rel="noopener">github.com/new</a> (albo istniejące).</li>
       <li>Token z uprawnieniem „Contents: Read and write” do tego repozytorium: <a href="https://github.com/settings/personal-access-tokens/new?name=Przepisy&amp;description=Przepisy+sync&amp;expires_in=366&amp;contents=write" target="_blank" rel="noopener">github.com/settings/personal-access-tokens</a>. Może być ten sam co w Doczytaniach.</li>
@@ -809,7 +1107,7 @@ function renderToast() {
     el.setAttribute('role', 'status');
     document.body.append(el);
   }
-  const host = sheet.open ? sheet : document.body;
+  const host = viewer.open ? viewer : sheet.open ? sheet : document.body;
   if (el.parentNode !== host) host.append(el);
   el.className = ui.toast ? 'toast show' : 'toast';
   el.innerHTML = ui.toast
@@ -832,6 +1130,7 @@ function pushNav(screen, extra = {}) {
 window.addEventListener('popstate', () => {
   const state = history.state ?? {};
   const screen = state.screen ?? 'list';
+  if (screen !== 'photo') ui.viewer = null;
   if (screen !== 'edit' && ui.editId) {
     const item = ui.editNew && itemById(ui.editId);
     if (item && S.isBlank(item)) {
@@ -962,6 +1261,7 @@ async function importDoc(file) {
 
 app.addEventListener('click', onClick);
 sheet.addEventListener('click', onClick);
+viewer.addEventListener('click', onClick);
 
 function onClick(e) {
   const el = e.target.closest('[data-action]');
@@ -1029,6 +1329,46 @@ function onClick(e) {
     case 'open':
       openRecipe(id);
       break;
+    case 'photo':
+      openViewer(id, Number(el.dataset.index));
+      break;
+    case 'viewer-close':
+      closeViewer();
+      break;
+    case 'viewer-step':
+      stepViewer(Number(value));
+      break;
+    case 'viewer-zoom':
+      toggleZoom(e);
+      break;
+    case 'photo-main': {
+      const v = ui.viewer;
+      const photoId = itemById(v.itemId)?.photos?.[v.index];
+      if (photoId && S.setMainPhoto(doc, v.itemId, photoId, Date.now())) {
+        Object.assign(v, { index: 0, zoom: false, confirmDelete: false });
+        persist();
+        render();
+        toast('To zdjęcie jest teraz główne.');
+      }
+      break;
+    }
+    case 'photo-delete': {
+      const v = ui.viewer;
+      if (!v.confirmDelete) {
+        v.confirmDelete = true;
+        renderViewer();
+        break;
+      }
+      const photoId = itemById(v.itemId)?.photos?.[v.index];
+      v.confirmDelete = false;
+      if (photoId && S.removePhoto(doc, v.itemId, photoId, Date.now())) {
+        persist();
+        if (!itemById(v.itemId).photos?.length) closeViewer();
+        render();
+        toast('Usunięto zdjęcie.');
+      }
+      break;
+    }
     case 'new-recipe':
       addManual();
       break;
@@ -1120,9 +1460,9 @@ function onClick(e) {
   }
 }
 
-// The toast lives in the sheet while it is open.
+// The toast lives in the sheet or the photo while they are open.
 document.body.addEventListener('click', (e) => {
-  if (e.target.closest('#toast [data-action="toast"]') && !app.contains(e.target) && !sheet.contains(e.target)) onClick(e);
+  if (e.target.closest('#toast [data-action="toast"]') && ![app, sheet, viewer].some((el) => el.contains(e.target))) onClick(e);
 });
 
 // Pictures from recipe sites that do not load are hidden.
@@ -1148,6 +1488,39 @@ app.addEventListener('change', (e) => {
     return;
   }
   if (e.target.dataset.action === 'import' && e.target.files?.[0]) importDoc(e.target.files[0]);
+  if (e.target.dataset.action === 'add-photo') addPhotos(ui.recipeId, [...(e.target.files ?? [])]);
+});
+
+sheet.addEventListener('change', (e) => {
+  if (e.target.dataset.action !== 'add-photo') return;
+  addPhotos(ui.editId, [...(e.target.files ?? [])]);
+  e.target.value = '';
+});
+
+// The photo full screen: Escape and the back gesture close it, arrows and
+// a swipe go to the next one.
+viewer.addEventListener('cancel', (e) => {
+  e.preventDefault();
+  closeViewer();
+});
+viewer.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') stepViewer(e.key === 'ArrowLeft' ? -1 : 1);
+});
+let swipe = null;
+viewer.addEventListener(
+  'touchstart',
+  (e) => {
+    swipe = !ui.viewer?.zoom && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  },
+  { passive: true },
+);
+viewer.addEventListener('touchend', (e) => {
+  const t = e.changedTouches[0];
+  if (!swipe || !t) return;
+  const dx = t.clientX - swipe.x;
+  const dy = t.clientY - swipe.y;
+  swipe = null;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) stepViewer(dx < 0 ? 1 : -1);
 });
 
 app.addEventListener('submit', (e) => {
@@ -1233,7 +1606,7 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     // A new version took over: reload into it, unless the user is editing.
-    if (!hadController || reloading || ui.editId) return;
+    if (!hadController || reloading || ui.editId || ui.viewer) return;
     reloading = true;
     window.location.reload();
   });
