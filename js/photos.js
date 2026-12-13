@@ -90,9 +90,85 @@ async function decode(blob) {
     await img.decode();
   } catch (e) {
     URL.revokeObjectURL(url);
+    if (await isHeif(blob)) return decodeHeif(blob);
     throw e;
   }
   return { source: img, width: img.naturalWidth, height: img.naturalHeight, done: () => URL.revokeObjectURL(url) };
+}
+
+// ---------- HEIC ----------
+
+// HEIC, what many phone cameras save, is read by Safari only. Elsewhere the
+// libheif decoder (vendor/libheif, about 1.5 MB) reads it; it is loaded
+// with the first such photo, not with the app.
+const HEIF_DIR = new URL('../vendor/libheif/', import.meta.url).href;
+const HEIF_BRANDS = new Set(['heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'mif1', 'msf1']);
+let heifLib = null;
+
+// Whether the file is HEIF: an ftyp box with a HEIF brand, whatever its name
+// and type say.
+export async function isHeif(blob) {
+  const b = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
+  const text = (from, to) => String.fromCharCode(...b.subarray(from, to));
+  if (b.length < 16 || text(4, 8) !== 'ftyp') return false;
+  const size = Math.min(b.length, (b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]);
+  for (let at = 8; at + 4 <= size; at += at === 8 ? 8 : 4) {
+    if (HEIF_BRANDS.has(text(at, at + 4))) return true; // the major brand, then the compatible ones
+  }
+  return false;
+}
+
+function loadHeif() {
+  heifLib ??= (async () => {
+    const [wasm] = await Promise.all([
+      fetch(`${HEIF_DIR}libheif.wasm`).then((r) => {
+        if (!r.ok) throw new Error(`libheif.wasm: ${r.status}`);
+        return r.arrayBuffer();
+      }),
+      new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = `${HEIF_DIR}libheif.js`;
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('libheif.js'));
+        document.head.append(script);
+      }),
+    ]);
+    // The factory fills in the object it is given and calls back once the
+    // WebAssembly is running.
+    return new Promise((resolve, reject) => {
+      const lib = { wasmBinary: new Uint8Array(wasm), onRuntimeInitialized: () => resolve(lib), onAbort: reject };
+      self.libheif(lib);
+    });
+  })();
+  heifLib.catch(() => {
+    heifLib = null; // offline now, maybe not the next time
+  });
+  return heifLib;
+}
+
+// A HEIC file -> a canvas with its main picture (libheif turns it as the
+// file says).
+async function decodeHeif(blob) {
+  const lib = await loadHeif();
+  const decoder = new lib.HeifDecoder();
+  const images = decoder.decode(new Uint8Array(await blob.arrayBuffer()));
+  try {
+    const image = images.find((i) => i.is_primary()) ?? images[0];
+    if (!image) throw new Error('HEIF: no picture');
+    const width = image.get_width();
+    const height = image.get_height();
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    const pixels = ctx.createImageData(width, height);
+    await new Promise((resolve, reject) => image.display(pixels, (d) => (d ? resolve() : reject(new Error('HEIF: decoding')))));
+    ctx.putImageData(pixels, 0, 0);
+    return { source: canvas, width, height, done: () => (canvas.width = 0) };
+  } finally {
+    for (const i of images) i.free();
+    if (decoder.decoder) lib.heif_context_free(decoder.decoder);
+  }
 }
 
 // Draws (a part of) the picture at most edge pixels on its longer side, or

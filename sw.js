@@ -3,7 +3,7 @@
 // Bump VERSION with every change to the app files. The browser then installs
 // this worker again with the new files, and the page reloads into them
 // (see the controllerchange handler in js/app.js).
-const VERSION = 'v19';
+const VERSION = 'v20';
 const PREFIX = 'przepisy-app-';
 const APP_CACHE = `${PREFIX}${VERSION}`;
 const APP_FILES = [
@@ -42,6 +42,8 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Files not listed above (vendor/libheif, loaded with the first HEIC photo)
+// are stored here when first fetched.
 // Pages opened with parameters (?url=… from sharing) are all the same page:
 // they are served and stored as './', so the cache does not grow per link.
 async function staleWhileRevalidate(request, key) {

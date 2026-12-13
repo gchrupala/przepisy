@@ -1,10 +1,10 @@
 # Przepisy
 
-Aplikacja webowa (PWA) do zbierania przepisów z sieci. Statyczne pliki w katalogu głównym, bez zależności i bez budowania. Wzorowana na Doczytaniach (gchrupala/doczytania): ta sama synchronizacja i ten sam układ plików.
+Aplikacja webowa (PWA) do zbierania przepisów z sieci. Statyczne pliki w katalogu głównym, bez zależności i bez budowania. Jedyny wyjątek: `vendor/libheif/` (dekoder HEIC w WebAssembly, LGPL, opis w `vendor/libheif/README.md`), ładowany dopiero z pierwszym zdjęciem HEIC. Wzorowana na Doczytaniach (gchrupala/doczytania): ta sama synchronizacja i ten sam układ plików.
 
 - `js/store.js`: model danych i logika (adresy, przepisy, `editRecipe`, tagi, wyszukiwanie, `mergeDocs`). Czysta logika bez DOM, czas jako argument. Logikę dodawaj tu, z testami.
 - `js/sync.js`: synchronizacja z `<osoba>/przepisy.json` w prywatnym repozytorium. `parsePerson` musi dawać ten sam folder co w Myo, MaxApkach i Doczytaniach.
-- `js/photos.js`: własne zdjęcia na urządzeniu (IndexedDB `przepisy-zdjecia`) i ich zmniejszanie.
+- `js/photos.js`: własne zdjęcia na urządzeniu (IndexedDB `przepisy-zdjecia`) i ich zmniejszanie. HEIC (aparaty wielu telefonów) czyta tylko Safari; gdzie przeglądarka go nie odczyta, `decodeHeif` ładuje `vendor/libheif`.
 - `js/app.js`: widoki i zdarzenia.
 - `js/i18n.js`: teksty interfejsu po polsku i angielsku (`t(klucz, …)`). Nowy tekst dopisz do obu słowników; test sprawdza, że mają te same klucze. Język wybiera się przełącznikiem PL | EN na liście albo w ustawieniach (`prefs.lang`: `auto`, `pl`, `en`); `auto` bierze język przeglądarki.
 - Wielkość tekstu (`prefs.text`: `normal`, `large`, `larger`) to `data-text` na `<html>`, które zmienia bazowy rozmiar czcionki (125%, 150%). Rozmiary tekstu w `styles.css` podawaj w `rem` albo `em`, nie w `px`, żeby rosły razem z nim.
