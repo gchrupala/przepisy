@@ -232,6 +232,7 @@ const pl = {
 
   // own photos
   addPhoto: 'Dodaj zdjęcie',
+  recipePhotos: 'Zdjęcia przepisu',
   fillInOrPhoto: (fill, photo) => `${fill('Wpisz go')} albo ${photo('dodaj zdjęcie')}.`,
   photoOfRecipe: 'Dodaj zdjęcie przepisu',
   photoInsteadOfTyping: 'Np. strony z książki albo kartki. GitHub odczyta z nich składniki i kroki, nie trzeba przepisywać.',
@@ -479,6 +480,7 @@ const en = {
 
   // own photos
   addPhoto: 'Add photo',
+  recipePhotos: 'Photos of the recipe',
   fillInOrPhoto: (fill, photo) => `${fill('Enter it')} or ${photo('add a photo')}.`,
   photoOfRecipe: 'Add a photo of the recipe',
   photoInsteadOfTyping: 'E.g. a cookbook page or a recipe card. GitHub reads the ingredients and steps from it, no need to type them in.',

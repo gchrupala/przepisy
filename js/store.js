@@ -22,7 +22,10 @@
 //   meta (optional, filled in by the GitHub Action in the data repository,
 //   .github/scripts/przepisy_recipes.py in gchrupala/app-data):
 //     { fetchedAt, title, description, site, author, image, lang, via,
-//       error, attempts, finalUrl, recipe, photos (the ids read) }
+//       error, attempts, finalUrl, recipe, photos (the ids read),
+//       pages (of those, the ones that show the recipe, not the dish),
+//       turns ({ id: 90 | 180 | 270 }: how far to turn a photo clockwise for
+//       its text to stand upright) }
 // Recipe: { yields: '4 porcje' (as the page says it), time (minutes),
 //           ingredients: [Section], steps: [Section] }
 // Section: { name ('' = no heading), items: [string] }
@@ -476,6 +479,28 @@ export function photosToRead(item) {
   return read.length !== now.length || now.some((p) => !read.includes(p));
 }
 
+// The photos that show the recipe itself (cookbook pages, a card): shown
+// apart, not as a picture of the dish. Those the Action read and found the
+// recipe on (meta.pages; all it read, when it read them before it told them
+// apart); photos not read yet, while the recipe is to be read from them. A
+// recipe with a page or a pasted text, or typed in, has pictures only.
+export function pagePhotos(item) {
+  if (item.url || item.sourceText) return [];
+  const m = item.meta;
+  const read = m?.photos ?? [];
+  const waiting = readsPhotos(item);
+  return (item.photos ?? []).filter((p) => (read.includes(p) ? !m.pages || m.pages.includes(p) : waiting));
+}
+
+// The other photos: pictures of the dish; the first is the main one.
+export function dishPhotos(item) {
+  const pages = pagePhotos(item);
+  return (item.photos ?? []).filter((p) => !pages.includes(p));
+}
+
+// How far to turn a photo clockwise to show it upright (0, 90, 180, 270).
+export const photoTurn = (item, photoId) => item.meta?.turns?.[photoId] ?? 0;
+
 // The photos of both copies: the order of the first, then the others.
 const unionPhotos = (first, second) => parsePhotos([...(first ?? []), ...(second ?? [])]);
 
@@ -843,6 +868,11 @@ function parseMeta(m) {
   if (typeof m.image === 'string' && /^https?:\/\//i.test(m.image)) out.image = m.image.slice(0, 2000);
   if (Number.isFinite(m.attempts)) out.attempts = m.attempts;
   if (Array.isArray(m.photos)) out.photos = parsePhotos(m.photos);
+  if (Array.isArray(m.pages)) out.pages = parsePhotos(m.pages);
+  if (isObj(m.turns)) {
+    const turns = Object.entries(m.turns).filter(([id, deg]) => PHOTO_ID.test(id) && [90, 180, 270].includes(deg));
+    if (turns.length) out.turns = Object.fromEntries(turns);
+  }
   const recipe = dropStrayOf(parseRecipe(m.recipe), out.lang);
   if (recipe) out.recipe = recipe;
   return out;

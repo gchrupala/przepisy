@@ -723,3 +723,42 @@ test('a recipe that is only photos waits for the Action to read them', () => {
   S.addPhoto(doc, text.id, 'z1-aaaaaa', min(12));
   assert.equal(S.readsPhotos(text), false);
 });
+
+test('photos of the recipe are told from pictures of the dish', () => {
+  const doc = S.emptyDoc();
+  const item = S.addManual(doc, {}, min(0), rnd);
+  S.addPhoto(doc, item.id, 'p1-aaaaaa', min(1));
+  S.addPhoto(doc, item.id, 'p2-bbbbbb', min(2));
+  // Not read yet: a recipe that is only photos is photos of the recipe.
+  assert.deepEqual(S.pagePhotos(item), ['p1-aaaaaa', 'p2-bbbbbb']);
+  assert.deepEqual(S.dishPhotos(item), []);
+
+  // The Action read them: the second shows the dish, the first lies sideways.
+  item.meta = S.parseDoc({ items: [{ ...item, meta: { fetchedAt: min(3), via: 'mistral', photos: ['p1-aaaaaa', 'p2-bbbbbb'], pages: ['p1-aaaaaa'], turns: { 'p1-aaaaaa': 270, 'p2-bbbbbb': 45, bad: 90 } } }] }).items[0].meta;
+  assert.deepEqual(item.meta.turns, { 'p1-aaaaaa': 270 });
+  assert.deepEqual(S.pagePhotos(item), ['p1-aaaaaa']);
+  assert.deepEqual(S.dishPhotos(item), ['p2-bbbbbb']);
+  assert.equal(S.photoTurn(item, 'p1-aaaaaa'), 270);
+  assert.equal(S.photoTurn(item, 'p2-bbbbbb'), 0);
+
+  // A photo added later counts as a page until it is read; a correction by hand keeps what was read.
+  S.addPhoto(doc, item.id, 'p3-cccccc', min(4));
+  assert.deepEqual(S.pagePhotos(item), ['p1-aaaaaa', 'p3-cccccc']);
+  S.editRecipe(doc, item.id, { yields: '', ingredients: 'twaróg', steps: '' }, min(5));
+  assert.deepEqual(S.pagePhotos(item), ['p1-aaaaaa']);
+  assert.deepEqual(S.dishPhotos(item), ['p2-bbbbbb', 'p3-cccccc']);
+
+  // Read before the Action told them apart: all it read are pages.
+  delete item.meta.pages;
+  assert.deepEqual(S.pagePhotos(item), ['p1-aaaaaa', 'p2-bbbbbb']);
+
+  // Typed in, a page or a pasted text: pictures only.
+  const typed = S.addManual(doc, {}, min(6), rnd);
+  S.editRecipe(doc, typed.id, { yields: '', ingredients: 'mąka', steps: '' }, min(7));
+  S.addPhoto(doc, typed.id, 'p4-dddddd', min(8));
+  assert.deepEqual(S.pagePhotos(typed), []);
+  assert.deepEqual(S.dishPhotos(typed), ['p4-dddddd']);
+  const page = S.addItem(doc, { url: 'https://example.com/zupa' }, min(9), rnd).item;
+  S.addPhoto(doc, page.id, 'p5-eeeeee', min(10));
+  assert.deepEqual(S.dishPhotos(page), ['p5-eeeeee']);
+});

@@ -202,6 +202,27 @@ export async function preparePhoto(file) {
   }
 }
 
+// A picture turned clockwise by 90, 180 or 270 degrees (a page photographed
+// sideways, as the Action tells), as a JPEG.
+export async function turnPicture(blob, degrees) {
+  const pic = await decode(blob);
+  try {
+    const quarter = degrees === 90 || degrees === 270;
+    const canvas = document.createElement('canvas');
+    canvas.width = quarter ? pic.height : pic.width;
+    canvas.height = quarter ? pic.width : pic.height;
+    const ctx = canvas.getContext('2d');
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((degrees * Math.PI) / 180);
+    ctx.drawImage(pic.source, -pic.width / 2, -pic.height / 2);
+    return await new Promise((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob'))), 'image/jpeg', 0.9),
+    );
+  } finally {
+    pic.done();
+  }
+}
+
 // A photo from the repository (already made by preparePhoto) -> its square.
 export async function miniOf(blob) {
   const pic = await decode(blob);

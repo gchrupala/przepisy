@@ -1056,6 +1056,27 @@ section details p:first-of-type {
   object-fit: cover;
 }
 
+/* Photos of the recipe itself (cookbook pages), under the recipe. */
+.page-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.page-photo {
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: zoom-in;
+}
+
+.page-photo .mini {
+  display: block;
+  width: 88px;
+  height: 88px;
+}
+
 /* ---------- a photo full screen ---------- */
 
 #viewer {

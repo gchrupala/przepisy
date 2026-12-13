@@ -312,39 +312,43 @@ const actionLink = (action) => (text) => `<button type="button" class="link" dat
 // Photos are rendered as <img data-photo="id" data-kind="full|mini"> and
 // get their picture after the render (showPhotos): from IndexedDB, or
 // downloaded from the repository when this device does not have it yet.
+// A page photographed sideways has data-turn (degrees clockwise, from the
+// Action) and is shown turned upright; the file itself stays as it is.
 
-const photoUrls = new Map(); // `${kind}:${id}` -> object URL
-const urlLoads = new Set(); // `${kind}:${id}` being loaded
+const photoUrls = new Map(); // photoKey -> object URL
+const urlLoads = new Set(); // photoKey being loaded
 const downloads = new Map(); // id -> promise of the download
 const photoMissing = new Set(); // ids neither here nor in the repository (until the next sync)
 const MAX_DOWNLOADS = 2;
 let downloading = 0;
 const waiting = [];
 
-const photoKey = (id, kind) => `${kind}:${id}`;
+const photoKey = (id, kind, turn = 0) => (turn ? `${kind}@${turn}:${id}` : `${kind}:${id}`);
 
-function photoImg(id, kind, cls) {
-  const src = photoUrls.get(photoKey(id, kind));
-  return `<img class="${cls}" data-photo="${esc(id)}" data-kind="${kind}"${src ? ` src="${src}"` : ''} alt="">`;
+function photoImg(id, kind, cls, turn = 0) {
+  const src = photoUrls.get(photoKey(id, kind, turn));
+  return `<img class="${cls}" data-photo="${esc(id)}" data-kind="${kind}"${turn ? ` data-turn="${turn}"` : ''}${src ? ` src="${src}"` : ''} alt="">`;
 }
 
 function showPhotos(root) {
   for (const img of root.querySelectorAll('img[data-photo]:not([src])')) {
-    const { photo: id, kind } = img.dataset;
-    if (!photoMissing.has(id)) loadPhotoUrl(id, kind);
+    const { photo: id, kind, turn } = img.dataset;
+    if (!photoMissing.has(id)) loadPhotoUrl(id, kind, Number(turn) || 0);
   }
 }
 
-async function loadPhotoUrl(id, kind) {
-  const key = photoKey(id, kind);
+async function loadPhotoUrl(id, kind, turn = 0) {
+  const key = photoKey(id, kind, turn);
   if (urlLoads.has(key)) return;
   urlLoads.add(key);
   try {
     let blob = await P.photoFile(id, kind).catch(() => undefined);
     if (!blob && (await downloadPhoto(id))) blob = await P.photoFile(id, kind).catch(() => undefined);
     if (!blob) return;
+    if (turn) blob = await P.turnPicture(blob, turn).catch(() => blob);
     if (!photoUrls.has(key)) photoUrls.set(key, URL.createObjectURL(blob));
-    for (const img of document.querySelectorAll(`img[data-photo="${CSS.escape(id)}"][data-kind="${kind}"]`)) img.src = photoUrls.get(key);
+    const which = `img[data-photo="${CSS.escape(id)}"][data-kind="${kind}"]${turn ? `[data-turn="${turn}"]` : ':not([data-turn])'}`;
+    for (const img of document.querySelectorAll(which)) img.src = photoUrls.get(key);
   } finally {
     urlLoads.delete(key);
   }
@@ -397,10 +401,10 @@ function downloadDone() {
 }
 
 function forgetPhotoUrls(id) {
-  for (const kind of ['full', 'mini']) {
-    const url = photoUrls.get(photoKey(id, kind));
-    if (url) URL.revokeObjectURL(url);
-    photoUrls.delete(photoKey(id, kind));
+  for (const [key, url] of photoUrls) {
+    if (!key.endsWith(`:${id}`)) continue;
+    URL.revokeObjectURL(url);
+    photoUrls.delete(key);
   }
 }
 
@@ -600,8 +604,12 @@ function renderResults() {
 const imageTag = (item, cls) =>
   item.meta?.image ? `<img class="${cls}" src="${esc(item.meta.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '';
 
-// The picture in the list: the main own photo, else the one from the page.
-const thumbTag = (item) => (item.photos?.length ? photoImg(item.photos[0], 'mini', 'thumb-img') : imageTag(item, 'thumb-img'));
+// The picture in the list: the main photo of the dish, else the one from the
+// page. Photos of the recipe itself (a cookbook page) are no picture.
+function thumbTag(item) {
+  const [main] = S.dishPhotos(item);
+  return main ? photoImg(main, 'mini', 'thumb-img', S.photoTurn(item, main)) : imageTag(item, 'thumb-img');
+}
 
 // What the list says about a recipe that has none yet.
 function recipeState(item) {
@@ -725,16 +733,32 @@ function checklist(id, kind, sections, lineOf = (line) => line) {
 
 // The own photos at the top of a recipe, to swipe through and open; the
 // picture from the page when there are none.
+// The photos of the dish on top (data-index: the place in item.photos, as
+// the viewer counts them); without them, the picture from the page.
 function gallery(item) {
-  const photos = item.photos ?? [];
+  const photos = S.dishPhotos(item);
   if (!photos.length) return imageTag(item, 'hero');
   const slides = photos
     .map(
       (id, i) =>
-        `<button type="button" class="photo" data-action="photo" data-index="${i}" aria-label="${t('photoOf', i + 1, photos.length)}">${photoImg(id, 'full', 'photo-img')}${ICON.pot}</button>`,
+        `<button type="button" class="photo" data-action="photo" data-index="${item.photos.indexOf(id)}" aria-label="${t('photoOf', i + 1, photos.length)}">${photoImg(id, 'full', 'photo-img', S.photoTurn(item, id))}${ICON.pot}</button>`,
     )
     .join('');
   return `<div class="gallery${photos.length > 1 ? ' many' : ''}">${slides}</div>`;
+}
+
+// Photos of the recipe itself (cookbook pages, a card), apart from the
+// pictures of the dish, upright.
+function pagePhotos(item) {
+  const pages = S.pagePhotos(item);
+  if (!pages.length) return '';
+  const buttons = pages
+    .map((id, i) => {
+      const label = t('photoOf', i + 1, pages.length);
+      return `<button type="button" class="page-photo" data-action="photo" data-index="${item.photos.indexOf(id)}" aria-label="${label}">${photoImg(id, 'mini', 'mini', S.photoTurn(item, id))}</button>`;
+    })
+    .join('');
+  return `<section class="part"><h2>${t('recipePhotos')}</h2><div class="page-photos">${buttons}</div></section>`;
 }
 
 function recipeView(item) {
@@ -788,6 +812,7 @@ function recipeView(item) {
       ${recipeNotice(item)}
       ${ingredients}
       ${steps}
+      ${pagePhotos(item)}
       ${pasted}
       <div class="row recipe-actions">
         <button class="btn${done ? ' on' : ''}" type="button" data-action="toggle" aria-pressed="${done}">${ICON.check} ${t('tried')}</button>
@@ -937,7 +962,7 @@ function sheetPhotos(item) {
   if (!photos.length) {
     return photoInput('photo-tile')(`${ICON.camera}<span><strong>${t('photoOfRecipe')}</strong><span class="hint">${t('photoInsteadOfTyping')}</span></span>`);
   }
-  return `${photos.map((id) => photoImg(id, 'mini', 'mini')).join('')}${photoInput('btn file-btn')(`${ICON.camera} ${t('addPhoto')}`)}`;
+  return `${photos.map((id) => photoImg(id, 'mini', 'mini', S.photoTurn(item, id))).join('')}${photoInput('btn file-btn')(`${ICON.camera} ${t('addPhoto')}`)}`;
 }
 
 // The photos in the open recipe form, after some were added.
@@ -1021,7 +1046,7 @@ function viewerKey() {
   const item = v && itemById(v.itemId);
   if (!item?.photos?.length) return '';
   const id = item.photos[Math.min(v.index, item.photos.length - 1)];
-  return [item.id, v.index, v.zoom, v.confirmDelete, item.photos.join(','), photoMissing.has(id), getLang()].join('|');
+  return [item.id, v.index, v.zoom, v.confirmDelete, item.photos.join(','), S.photoTurn(item, id), S.dishPhotos(item).join(','), photoMissing.has(id), getLang()].join('|');
 }
 
 function renderViewer() {
@@ -1038,19 +1063,23 @@ function renderViewer() {
   if (viewer.open && viewer.dataset.key === key) return; // keep the place in a zoomed photo
   viewer.dataset.key = key;
   const v = ui.viewer;
-  const photos = itemById(v.itemId).photos;
+  const item = itemById(v.itemId);
+  const photos = item.photos;
   v.index = Math.min(v.index, photos.length - 1);
   const id = photos[v.index];
   const many = photos.length > 1;
+  // Only a picture of the dish can be the main one (pages are never shown as the picture).
+  const dishes = S.dishPhotos(item);
+  const canBeMain = dishes.includes(id) && dishes[0] !== id;
   viewer.setAttribute('aria-label', t('photo'));
   viewer.innerHTML = `<div class="viewer-bar">
       <button class="icon-btn" type="button" data-action="viewer-close" aria-label="${t('close')}" title="${t('close')}">${ICON.close}</button>
       <span class="viewer-count">${many ? `${v.index + 1} / ${photos.length}` : ''}</span>
-      ${v.index > 0 ? `<button class="btn small" type="button" data-action="photo-main">${t('makeMainPhoto')}</button>` : ''}
+      ${canBeMain ? `<button class="btn small" type="button" data-action="photo-main">${t('makeMainPhoto')}</button>` : ''}
       <button class="btn small${v.confirmDelete ? ' danger' : ''}" type="button" data-action="photo-delete">${v.confirmDelete ? t('confirmDelete') : t('delete')}</button>
     </div>
     <div class="viewer-body${v.zoom ? ' zoom' : ''}" data-action="viewer-zoom">
-      ${photoMissing.has(id) ? `<p class="viewer-missing">${t(syncConfig ? 'photoMissingSync' : 'photoMissingLocal')}</p>` : photoImg(id, 'full', 'viewer-img')}
+      ${photoMissing.has(id) ? `<p class="viewer-missing">${t(syncConfig ? 'photoMissingSync' : 'photoMissingLocal')}</p>` : photoImg(id, 'full', 'viewer-img', S.photoTurn(item, id))}
     </div>
     ${many ? `<button class="icon-btn viewer-prev" type="button" data-action="viewer-step" data-value="-1" aria-label="${t('previous')}">${ICON.back}</button>
     <button class="icon-btn viewer-next" type="button" data-action="viewer-step" data-value="1" aria-label="${t('next')}">${ICON.next}</button>` : ''}`;
